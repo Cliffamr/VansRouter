@@ -50,10 +50,12 @@ function forwardedHeaders(request, target) {
 }
 
 function rewriteDashboardHtml(html) {
-  return html.replace(
-    /fetch\('(?=\/(?:stats|health|stats-history|transformations\/feed))/g,
+  return html
+    .replace(/(["'])\/dashboard\/static\//g, `$1${DASHBOARD_PREFIX}/dashboard/static/`)
+    .replace(
+    /fetch\('(?=\/(?:stats|health|stats-lifetime|stats-history|transformations\/feed))/g,
     `fetch('${DASHBOARD_PREFIX}`,
-  );
+    );
 }
 
 async function proxy(request, { params }) {
@@ -61,6 +63,11 @@ async function proxy(request, { params }) {
     const base = await getTargetBase();
     const { search } = new URL(request.url);
     const path = (await params).path || [];
+    if (!Array.isArray(path) || path.some((part) => (
+      typeof part !== "string" || !part || part === "." || part === ".." || /[%/\\\u0000]/.test(part)
+    ))) {
+      return NextResponse.json({ error: "Invalid Headroom path" }, { status: 400 });
+    }
     const target = buildTargetUrl(base, path, search);
     const method = request.method;
     const hasBody = !["GET", "HEAD"].includes(method);

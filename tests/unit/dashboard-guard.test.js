@@ -38,7 +38,7 @@ const { proxy, __test__ } = await import("../../src/dashboardGuard.js");
 
 process.env.NINEROUTER_PEER_TOKEN = "test-peer-token";
 
-function request(pathname, headers = {}) {
+function request(pathname, headers = {}, options = {}) {
   const peerHeaders = String(headers.host || "").startsWith("localhost")
     ? { "x-9r-real-ip": "127.0.0.1" }
     : {};
@@ -48,9 +48,10 @@ function request(pathname, headers = {}) {
     ...headers,
   });
   return {
+    method: options.method || "GET",
     nextUrl: { pathname, searchParams: new URL(`http://localhost${pathname}`).searchParams },
     headers: normalizedHeaders,
-    cookies: { get: vi.fn(() => undefined) },
+    cookies: { get: vi.fn((name) => name === "auth_token" && options.authToken ? { value: options.authToken } : undefined) },
     url: `http://localhost${pathname}`,
   };
 }
@@ -280,6 +281,55 @@ describe("dashboard guard local-only access", () => {
     }));
 
     expect(response).toBe(mocks.nextResponse);
+  });
+});
+
+describe("remote Headroom dashboard read-only access", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    mocks.getSettings.mockResolvedValue({ requireLogin: true });
+    mocks.getConsistentMachineId.mockResolvedValue("cli-token");
+    mocks.verifyDashboardAuthToken.mockResolvedValue(true);
+  });
+
+  it.each([
+    "/api/headroom/proxy/dashboard",
+    "/api/headroom/proxy/health",
+    "/api/headroom/proxy/stats",
+    "/api/headroom/proxy/stats-lifetime",
+    "/api/headroom/proxy/stats-history",
+    "/api/headroom/proxy/transformations/feed",
+    "/api/headroom/proxy/dashboard/static/tailwind.min.js",
+  ])("allows authenticated GET %s", async (pathname) => {
+    const response = await proxy(request(pathname, { host: "router.example.com" }, { authToken: "jwt" }));
+    expect(response).toBe(mocks.nextResponse);
+  });
+
+  it.each([
+    "/api/headroom/proxy/dashboard/static/%2e%2e%2f%2e%2e%2fconfig",
+    "/api/headroom/proxy/dashboard/static/%252e%252e%252fconfig",
+    "/api/headroom/proxy/dashboard/static/../../config",
+    "/api/headroom/proxy/dashboard/static/..\\\\config",
+  ])("rejects noncanonical static path %s", async (pathname) => {
+    const response = await proxy(request(pathname, { host: "router.example.com" }, { authToken: "jwt" }));
+    expect(response.status).toBe(403);
+  });
+
+  it("rejects unauthenticated remote dashboard access", async () => {
+    mocks.verifyDashboardAuthToken.mockResolvedValue(false);
+    const response = await proxy(request("/api/headroom/proxy/dashboard", { host: "router.example.com" }));
+    expect(response.status).toBe(403);
+    expect(response.body.error).toBe("Local only: CLI token required");
+  });
+
+  it("keeps Headroom proxy control paths local-only", async () => {
+    const response = await proxy(request("/api/headroom/proxy/start", { host: "router.example.com" }, { authToken: "jwt" }));
+    expect(response.status).toBe(403);
+  });
+
+  it("keeps non-GET Headroom proxy requests local-only", async () => {
+    const response = await proxy(request("/api/headroom/proxy/dashboard", { host: "router.example.com" }, { authToken: "jwt", method: "POST" }));
+    expect(response.status).toBe(403);
   });
 });
 

@@ -1,0 +1,57 @@
+name: Verified operator upgrade artifact
+on:
+  push:
+    branches: [ops/upgrade-v0.92.9-kira]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  verify-build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    env:
+      DATA_DIR: /home/runner/work/_temp/vansrouter-test-data
+      MODEL_CATALOG_SYNC: 'off'
+      NEXT_TELEMETRY_DISABLED: '1'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 9.15.9
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - name: Audio test prerequisite
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends ffmpeg
+      - name: Full test suite
+        run: |
+          mkdir -p evidence
+          pnpm exec vitest run -c tests/vitest.config.js --maxWorkers=2 --minWorkers=1 --reporter=default --reporter=json --outputFile=evidence/tests.json > evidence/tests.log 2>&1
+      - name: Custom-server regression tests
+        run: pnpm run test:server > evidence/server-tests.log 2>&1
+      - name: ESLint
+        run: pnpm run lint > evidence/lint.log 2>&1
+      - name: Standalone build
+        run: pnpm run build > evidence/build.log 2>&1
+      - name: Package immutable standalone
+        run: |
+          set -euo pipefail
+          test -f .next/standalone/custom-server.js
+          test -f .next/standalone/server.js
+          test -d .next/standalone/.next/static
+          test -d .next/standalone/public
+          test -z "$(find .next/standalone -name '.env' -o -name '.env.*')"
+          printf '%s\n' "$GITHUB_SHA" > .next/standalone/DEPLOY_COMMIT
+          tar -czf evidence/vansrouter-0.92.9-standalone.tar.gz -C .next/standalone .
+          sha256sum evidence/vansrouter-0.92.9-standalone.tar.gz > evidence/SHA256SUMS
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: vansrouter-upgrade-${{ github.sha }}
+          path: evidence/
+          retention-days: 14
+          if-no-files-found: error

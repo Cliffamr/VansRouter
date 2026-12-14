@@ -4,14 +4,14 @@ import { useState } from "react";
 import { Button, Modal } from "@/shared/components";
 import { translate } from "@/i18n/runtime";
 
-const PLACEHOLDER = `[
-  {
-    "accessToken": "eyJhbGc...",
-    "refreshToken": "rt_...",
-    "idToken": "eyJhbGc...",
-    "email": "user@example.com"
+const PLACEHOLDER = `{
+  "auth_mode": "chatgpt",
+  "tokens": {
+    "access_token": "eyJhbGc...",
+    "refresh_token": "rt_...",
+    "id_token": "eyJhbGc..."
   }
-]`;
+}`;
 
 function normalizeToArray(parsed) {
   if (Array.isArray(parsed)) return parsed;
@@ -87,7 +87,7 @@ export default function BulkImportCodexModal({ isOpen, onClose, onSuccess }) {
       <div className="flex flex-col gap-4">
         <p className="text-xs text-text-muted">
           {translate(
-            "Paste an array of codex account JSON objects. Each must include accessToken (and ideally refreshToken, idToken)."
+            "Paste Codex auth.json objects. Supports tokens.access_token (Codex CLI) and accessToken (camelCase)."
           )}
         </p>
 

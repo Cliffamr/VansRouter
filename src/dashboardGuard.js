@@ -67,6 +67,18 @@ const LOCAL_ONLY_PATHS = [
   "/api/headroom/proxy",
 ];
 
+// The embedded Headroom dashboard is read-only. Permit its browser GETs after
+// dashboard login while keeping proxy control and mutation paths local-only.
+const HEADROOM_READ_ONLY_PATHS = [
+  "/api/headroom/proxy/dashboard",
+  "/api/headroom/proxy/health",
+  "/api/headroom/proxy/stats",
+  "/api/headroom/proxy/stats-lifetime",
+  "/api/headroom/proxy/stats-history",
+  "/api/headroom/proxy/transformations/feed",
+];
+const HEADROOM_STATIC_PREFIX = "/api/headroom/proxy/dashboard/static/";
+
 const LOOPBACK_HOSTS = new Set(["localhost", "127.0.0.1", "::1"]);
 
 // Hostnames explicitly trusted for public LLM API access (e.g. Cloudflare tunnel domain).
@@ -188,7 +200,18 @@ async function canAccessPublicLlmApi(request) {
   return false;
 }
 
-async function canAccessLocalOnlyRoute(request) {
+function isHeadroomReadOnlyRequest(request, pathname) {
+  const method = request.method || "GET";
+  return ["GET", "HEAD"].includes(method)
+    && (HEADROOM_READ_ONLY_PATHS.some((path) => pathname === path)
+      || (pathname.startsWith(HEADROOM_STATIC_PREFIX)
+        && pathname.slice(HEADROOM_STATIC_PREFIX.length).split("/").every((part) => (
+          /^[A-Za-z0-9_-][A-Za-z0-9._-]*$/.test(part) && part !== "." && part !== ".."
+        ))));
+}
+
+async function canAccessLocalOnlyRoute(request, pathname) {
+  if (isHeadroomReadOnlyRequest(request, pathname) && await hasValidToken(request)) return true;
   if (await hasValidCliToken(request)) return true;
   // Browser on host: loopback Host + Origin (blocks tunnel/CSRF) + auth (JWT or requireLogin=false)
   if (isLocalRequest(request) && await isAuthenticated(request)) return true;
@@ -236,7 +259,7 @@ export async function proxy(request) {
 
   // Local-only gate for spawn-capable / host-secret routes.
   if (LOCAL_ONLY_PATHS.some((p) => pathname.startsWith(p))) {
-    if (!(await canAccessLocalOnlyRoute(request))) {
+    if (!(await canAccessLocalOnlyRoute(request, pathname))) {
       const host = request.headers.get("host") || "";
       const ip = request.headers.get("x-9r-real-ip") || "unknown";
       console.log(`[dashboardGuard] ${pathname} blocked: local-only route (host=${host}, ip=${ip})`);

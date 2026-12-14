@@ -11,8 +11,9 @@ import { extractCodexAccountInfo } from "@/lib/oauth/providers";
  *   - Single:   {...}
  *   - Wrapped:  { accounts: [{...}, ...] }
  *
- * Each item must contain at least `accessToken`. Missing email / chatgpt
- * account info is best-effort backfilled from the JWT (idToken or accessToken).
+ * Each item may use the app's camelCase fields, OAuth snake_case fields, or
+ * the nested `tokens` object from Codex CLI's auth.json. Missing email /
+ * ChatGPT account info is best-effort backfilled from the JWT.
  *
  * Tokens are NEVER echoed back in the response.
  */
@@ -66,12 +67,28 @@ export async function POST(request) {
         authType: _authType,
         createdAt: _createdAt,
         updatedAt: _updatedAt,
+        tokens: rawTokens,
+        access_token: _accessToken,
+        refresh_token: _refreshToken,
+        id_token: _idToken,
+        auth_mode: _authMode,
+        last_refresh: _lastRefresh,
         ...item
       } = raw;
 
-      if (!item.accessToken || typeof item.accessToken !== "string") {
+      const tokens = rawTokens && typeof rawTokens === "object" && !Array.isArray(rawTokens)
+        ? rawTokens
+        : {};
+      const accessToken = item.accessToken || raw.access_token || tokens.accessToken || tokens.access_token;
+      const refreshToken = item.refreshToken || raw.refresh_token || tokens.refreshToken || tokens.refresh_token;
+      const idToken = item.idToken || raw.id_token || tokens.idToken || tokens.id_token;
+
+      if (!accessToken || typeof accessToken !== "string") {
         throw new Error("Missing accessToken");
       }
+      item.accessToken = accessToken;
+      if (refreshToken) item.refreshToken = refreshToken;
+      if (idToken) item.idToken = idToken;
 
       // Backfill missing identity fields from JWT claims
       const psd = item.providerSpecificData || {};
@@ -80,7 +97,7 @@ export async function POST(request) {
       const needsPlanType = !psd.chatgptPlanType;
 
       if (needsEmail || needsAccountId || needsPlanType) {
-        const info = extractCodexAccountInfo(item.idToken || item.accessToken) || {};
+        const info = extractCodexAccountInfo(idToken || accessToken) || {};
         if (needsEmail && info.email) item.email = info.email;
         if (needsAccountId && info.chatgptAccountId) {
           psd.chatgptAccountId = info.chatgptAccountId;
