@@ -1,10 +1,11 @@
 //! Answers on their way to the client (`open-sse/utils/error.js`).
 
 use crate::http::{self, Failed, Headers};
+use crate::log;
 use bytes::Bytes;
 use futures_util::{Stream, StreamExt};
 use std::pin::Pin;
-use vr_core::js::{self, Value};
+use vr_core::js::{self, J, Value};
 use vr_core::obj;
 use vr_engine::error;
 
@@ -60,6 +61,21 @@ impl Reply {
         own.iter().for_each(|(k, v)| http::set(&mut r.headers, k, v));
         http::set(&mut r.headers, "retry-after", js::num_to_string(js::max(left, 1.0)));
         r
+    }
+    /// Every account of a provider has to wait; `account` tells for how long.
+    pub fn limited(tag: &str, name: &str, account: &Value, last_status: Option<u16>, last_error: &str, extra: &Headers) -> Self {
+        let (known, human) = (account.g("lastError"), account.g("retryAfterHuman").s());
+        let text = match last_error {
+            "" if known.t() => js::to_string(known),
+            "" => "Unavailable".into(),
+            e => e.to_owned(),
+        };
+        let code = js::opt_to_number(account.opt("lastErrorCode"));
+        let status = last_status.unwrap_or(if (200.0..600.0).contains(&code) { code as u16 } else { 503 });
+        if !tag.is_empty() {
+            log::warn(tag, format!("[{name}] {text} ({human})"));
+        }
+        Self::unavailable(status, &format!("[{name}] {text}"), &js::to_string(account.g("retryAfter")), human, extra)
     }
     pub fn sse(text: String, extra: &Headers) -> Self {
         Self::events(Body::Full(js::to_utf8(&text).into_owned().into()), extra)

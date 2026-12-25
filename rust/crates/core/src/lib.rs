@@ -4,4 +4,5 @@
 #[macro_use]
 pub mod re;
 pub mod js;
+pub mod json_error;
 pub mod tables;

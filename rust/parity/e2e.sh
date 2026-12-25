@@ -12,11 +12,15 @@ fi
 here=$(cd "$(dirname "$0")" && pwd); node=$1; only=${2:-.}; jobs=${3:-4}
 work=${WORK:-$(mktemp -d)}; mkdir -p "$work"
 rm -f "$work"/*.out "$work"/*/sides.json "$work"/*/different.json
-[ -n "${WORK:-}" ] || trap 'rm -rf "$work"' EXIT
+node "$here/e2e/local.mjs" &
+local=$!
+trap 'kill $local; [ -n "${WORK:-}" ] || rm -rf "$work"' EXIT
+pids=()
 for i in $(seq 0 $((jobs - 1))); do
   node --no-warnings "$here/e2e/run.mjs" --node "$node" --gateway "$here/../target/release/vansrouter" \
     --work "$work/$i" --only "$only" --part "$i/$jobs" --show "${SHOW:-1}" > "$work/$i.out" 2>&1 &
+  pids+=($!)
 done
-for job in $(jobs -p); do wait "$job" || fail=1; done
+for pid in "${pids[@]}"; do wait "$pid" || fail=1; done
 grep -hE "^[0-9]+ equal|Error|did not" "$work"/*.out
 exit "${fail:-0}"

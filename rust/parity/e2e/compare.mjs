@@ -4,7 +4,7 @@
 import fs from "node:fs";
 import path from "node:path";
 
-const SAME_HEADERS = ["content-type", "cache-control", "access-control-allow-origin", "access-control-allow-methods", "access-control-allow-headers", "retry-after", "x-accel-buffering", "x-vansroute-selected-connection-id", "x-request-id", "x-ratelimit-remaining-requests", "location"];
+const SAME_HEADERS = ["content-type", "cache-control", "access-control-allow-origin", "access-control-allow-methods", "access-control-allow-headers", "retry-after", "x-accel-buffering", "x-vansroute-selected-connection-id", "x-request-id", "x-ratelimit-remaining-requests", "location", "content-disposition"];
 // Set by the HTTP library, or different on purpose.
 const CALL_NOISE = ["host", "connection", "user-agent", "content-length", "accept-encoding", "accept-language", "sec-fetch-mode", "transfer-encoding", "cache-control", "pragma", "x-platform-version"];
 /** Replaces what is random or depends on the clock, keeping which is which. */
@@ -24,7 +24,8 @@ function plain(value) {
     .replace(/\b1[789]\d{11}\b/g, "<ms>").replace(/\b1[789]\d{8}\b/g, (m) => (m === "1760000000" ? m : "<s>"))
     .replace(/"(ttft|total|latencyMs|firstByteMs|duration\w*)": ?\d+/g, '"$1": 0')
     .replace(/\b\d+(\.\d+)?m?s\b/g, "<n>s")
-    .replace(/127\.0\.0\.1:\d+/g, "127.0.0.1:<port>");
+    .replace(/127\.0\.0\.1:\d+/g, "127.0.0.1:<port>")
+    .replace(/-{4}formdata-[\w-]+/g, "<boundary>");
 }
 // Lines that differ on purpose: the gateway does not wait three seconds for a
 // token refresh that cannot work, and it ends the pending counter of a stream
@@ -42,9 +43,12 @@ const ordered = (list) => {
  *  502 and tries the next account. */
 const CRASH = /\/sseforjsonreset\/json$/;
 const reported = (r) => r.answers.every((a) => a.status === 502 && a.body.includes("Invalid SSE response for non-streaming request"));
+/** Node sends the text "[object FormData]" to Cloudflare in place of the form:
+ *  the `FormData` of Next is unknown to its `fetch`. */
+const FORMLESS = (c) => c.body === "[object FormData]";
 /** Combo members the gateway asks Node for arrive there as requests of their own. */
 const ASKED = /^combo\/(node|unknown)-member/;
-const PARALLEL = /^(combo\/(fusion|timeout)|key\/|models\/)/;
+const PARALLEL = /^(combo\/(fusion|timeout)|key\/|models\/)|\/keys$/;
 function view(r, name) {
   if (PARALLEL.test(name)) r = { ...r, calls: ordered(r.calls), usage: ordered(r.usage), details: ordered(r.details), log: ordered(r.log) };
   // Whether a stream ends before or after the combo says it began is chance.
@@ -66,6 +70,7 @@ function view(r, name) {
 }
 /** The kinds of result that differ, with the text to show. */
 export function differences(name, node, rust) {
+  if (node.calls.some(FORMLESS)) rust = { ...rust, calls: rust.calls.map((c, i) => (node.calls[i] && FORMLESS(node.calls[i]) && /^multipart/.test(c.headers["content-type"]) ? { ...c, body: node.calls[i].body, headers: { ...c.headers, "content-type": node.calls[i].headers["content-type"] } } : c)) };
   const [a, b] = [view(node, name), view(rust, name)];
   const kinds = CRASH.test(name) && reported(rust) ? ["calls", "usage"] : Object.keys(a);
   return kinds.map((k) => [k, plain(a[k]), plain(b[k])]).filter(([, x, y]) => x !== y);

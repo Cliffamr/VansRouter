@@ -1,10 +1,10 @@
 // The requests that are sent to both servers. Each case brings its own rows
 // (nodes, accounts, combos, keys), which are removed again afterwards.
 import fs from "node:fs";
+import { PIXEL } from "./media.mjs";
 import { SCRIPTS } from "./mock.mjs";
 
 const read = (name) => JSON.parse(fs.readFileSync(new URL(`../../crates/core/data/${name}.json`, import.meta.url)));
-const PIXEL = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==";
 
 // ── client requests ─────────────────────────────────────────────────────────
 
@@ -311,4 +311,124 @@ const TOOLY = { messages: [{ role: "user", content: "Cari" }, { role: "assistant
 for (const [name, settings] of Object.entries({ off: { rtkEnabled: false }, on: { rtkEnabled: true }, caveman: { rtkEnabled: false, cavemanEnabled: true, cavemanLevel: "full" }, ponytail: { rtkEnabled: false, ponytailEnabled: true, ponytailLevel: "full" }, all: { rtkEnabled: true, cavemanEnabled: true, cavemanLevel: "lite", ponytailEnabled: true, ponytailLevel: "ultra" } })) {
   add(`saver/${name}`, (rows) => { const { prefix } = compatible(rows, "chat", ["ok"]); const c = compatible(rows, "claude", ["ok"]); return { settings, steps: [ask("openai", `${prefix}/m-1`, TOOLY), ask("openai", `${prefix}/m-1`, { ...TOOLY, headers: { "x-9router-token-saver": "off" } }), ask("openai", `${c.prefix}/m-1`, { ...TOOLY, stream: true })] }; });
 }
-export const HOSTS = [...new Set([...JSON.stringify(PROVIDERS).matchAll(/https:\/\/([a-zA-Z0-9.-]+[a-zA-Z0-9])/g)].map((m) => m[1]))];
+// ── the endpoints besides chat ──────────────────────────────────────────────
+
+const MEDIA = read("media");
+/** Accounts of a built-in provider, one per script. */
+function builtin(rows, id, scripts, more = {}) {
+  scripts.forEach((s, i) => rows.connections.push(account(id, s, { priority: i + 1, ...more, providerSpecificData: { ...(PSD[id] || {}), ...(more.providerSpecificData || {}) } })));
+}
+const post = (path, body, headers = {}) => ({ method: "POST", path, headers, body });
+const BROKEN = ["badjson", "plain", "nobody", "html", "reset", "reset0", "gz", "e400", "e401", "e403", "e404", "e429", "e429ra", "quota", "e500", "e503"];
+
+// Embeddings.
+const embed = (model, more = {}, headers) => post("/v1/embeddings", { model, input: "Halo dunia", ...more }, headers);
+const EMBEDDERS = Object.keys(MEDIA).filter((id) => MEDIA[id].embeddingConfig);
+const embedder = (id) => (models[aliases.idToAlias?.[id] || id] || models[id] || []).find((m) => (m.type || m.kind) === "embedding")?.id || MEDIA[id]?.embeddingConfig?.models?.[0]?.id || "emb-1";
+for (const id of [...EMBEDDERS, "google_ai_studio", "deepseek", "opencode"]) {
+  add(`embeddings/provider/${id}`, (rows) => {
+    builtin(rows, id, ["ok"]);
+    const m = `${id}/${embedder(id)}`;
+    return [embed(m), embed(m, { input: ["satu", "dua"], encoding_format: "base64", dimensions: 256, user: "u" }), embed(m, { dimensions: "12" }), embed(m, { dimensions: -1, encoding_format: "" })];
+  });
+}
+for (const script of [...BROKEN, "nousage", "estimated", "odd", "other", "ratelimited"]) {
+  for (const id of ["openai", "gemini"]) add(`embeddings/answer/${id}/${script}`, (rows) => { builtin(rows, id, [script]); return [embed(`${id}/${embedder(id)}`), embed(`${id}/${embedder(id)}`, { input: ["satu", "dua"] })]; });
+}
+/** A compatible provider that also offers other models than the chat ones. */
+const custom = (rows, scripts, enabledModels = ["emb-1"], more = {}) => compatible(rows, "chat", scripts.map((s) => [s, { providerSpecificData: { enabledModels }, ...more }]));
+add("embeddings/accounts/next", (rows) => { const { prefix } = custom(rows, ["e429", "e500", "ok"]); return times(3, embed(`${prefix}/emb-1`)); });
+add("embeddings/accounts/none-left", (rows) => { const { prefix } = custom(rows, ["e429", "e500"]); return times(3, embed(`${prefix}/emb-1`)); });
+add("embeddings/accounts/breaker", (rows) => { const { prefix } = custom(rows, Array(7).fill("e500")); return times(3, embed(`${prefix}/emb-1`)); });
+add("embeddings/accounts/breaker-off", (rows) => { const { prefix } = custom(rows, ["e500", "e429", "ok"]); return { steps: times(2, embed(`${prefix}/emb-1`)), settings: { circuitBreakerEnabled: false } }; });
+add("embeddings/accounts/breaker-off-all-broken", (rows) => { const { prefix } = custom(rows, ["e500", "e429"]); return { steps: times(2, embed(`${prefix}/emb-1`)), settings: { circuitBreakerEnabled: false } }; });
+add("embeddings/accounts/none", (rows) => { const { prefix } = compatible(rows, "chat", []); return [embed(`${prefix}/emb-1`), embed("openai/text-embedding-3-small")]; });
+add("embeddings/accounts/off", (rows) => { const { prefix } = custom(rows, ["ok"], ["emb-1"], { isActive: 0 }); return [embed(`${prefix}/emb-1`)]; });
+add("embeddings/accounts/waited", (rows) => { const { prefix } = custom(rows, ["ok"], ["emb-1"], { rateLimitedUntil: later(-5), testStatus: "unavailable", lastError: "Too fast", errorCode: 429, backoffLevel: 2 }); return [embed(`${prefix}/emb-1`)]; });
+add("embeddings/base-urls", (rows) => ["/v1/", "/v1/embeddings", "/v1/embeddings/", "", "/v1//"].flatMap((tail) => {
+  const { prefix } = compatible(rows, "chat", [["ok", { providerSpecificData: { enabledModels: ["emb-1"], baseUrl: `http://127.0.0.1:MOCK${tail}` } }]]);
+  return [embed(`${prefix}/emb-1`)];
+}));
+add("embeddings/custom-node", (rows) => {
+  const id = `custom-embedding-${uuid()}`;
+  const data = { prefix: "emb", baseUrl: "http://127.0.0.1:MOCK/v1" };
+  rows.nodes.push({ id, type: "custom-embedding", name: "Embedding sendiri", data });
+  rows.connections.push(account(id, "ok", { providerSpecificData: { ...data, enabledModels: ["emb-1"], nodeName: "Embedding sendiri" } }));
+  return [embed("emb/emb-1"), embed("emb/lain"), embed(`${id}/emb-1`)];
+});
+add("embeddings/ollama-hosts", (rows) => {
+  builtin(rows, "ollama-local", ["ok"], { providerSpecificData: { baseUrl: "http://127.0.0.1:MOCK/v1/embeddings/", enabledModels: ["emb-1"] } });
+  return [embed("ollama-local/emb-1")];
+});
+/** Requests every one of these endpoints refuses. */
+const REFUSED = (path, good, model) => [
+  { method: "POST", path, raw: "{not json" }, { method: "POST", path, raw: "" }, { method: "POST", path, raw: "null" }, { method: "POST", path, raw: "[]" }, { method: "POST", path, raw: "5" },
+  post(path, {}), post(path, { ...good, model: undefined }), post(path, { ...good, model: "" }), post(path, { ...good, model: 7 }), post(path, { model }), post(path, { ...good, model: "tidak-ada" }), post(path, { ...good, model: "nowhere/m" }), post(path, { ...good, model: "combo/none" }), post(path, { ...good, model: "x/" }), post(path, { ...good, model: "/x" }),
+  { method: "POST", path, body: { ...good, model, x: "y".repeat(9 * 1024 * 1024) } }, get(path), { method: "OPTIONS", path }, { method: "DELETE", path },
+];
+add("embeddings/refused", (rows) => { const { prefix } = custom(rows, ["ok"]); return [...REFUSED("/v1/embeddings", { input: "Halo" }, `${prefix}/emb-1`), embed(`${prefix}/emb-1`, { input: "" }), embed(`${prefix}/emb-1`, { input: { a: 1 } }), embed(`${prefix}/emb-1`, { input: 5 }), embed(`${prefix}/emb-1`, { input: [] }), embed(`${prefix}/lain`)]; });
+add("embeddings/combo", (rows) => { const { prefix } = custom(rows, ["ok"]); combo(rows, "gabung", [`${prefix}/emb-1`]); return [embed("gabung"), embed("combo/gabung")]; });
+/** Keys that may do some things only. */
+function limitedKeys(path, right, step, id, m) {
+  return (rows) => {
+    builtin(rows, id, ["ok"]);
+    combo(rows, "gabung", [`${id}/${m}`]);
+    key(rows, "sk-all"); key(rows, "sk-kind", { allowedKinds: [right] }); key(rows, "sk-other", { allowedKinds: ["llm"] }); key(rows, "sk-provider", { allowedProviders: ["deepseek"] }); key(rows, "sk-combos", { allowedCombos: [] });
+    return { settings: LOCKED, steps: [step(`${id}/${m}`), ...["nope", "sk-all", "sk-kind", "sk-other", "sk-provider", "sk-combos"].flatMap((k) => [step(`${id}/${m}`, {}, bearer(k)), step("gabung", {}, bearer(k))]), step(`${id}/${m}`, {}, { ...FAR, "x-api-key": "sk-all" })] };
+  };
+}
+add("embeddings/keys", limitedKeys("/v1/embeddings", "embedding", embed, "openai", "text-embedding-3-small"));
+
+// System One.
+const decide = (model, more = {}, headers) => post("/v1/systemone", { model, state: { suhu: 31 }, questions: { panas: "Apakah panas?" }, ...more }, headers);
+const DECIDERS = Object.keys(MEDIA).filter((id) => MEDIA[id].systemoneConfig);
+const decider = (id) => (models[aliases.idToAlias?.[id] || id] || models[id] || []).find((m) => (m.type || m.kind) === "systemone")?.id || "systemone-1";
+for (const id of [...DECIDERS, "openai"]) {
+  add(`systemone/provider/${id}`, (rows) => { builtin(rows, id, ["ok"]); const m = `${id}/${decider(id)}`; return [decide(m), decide(m, { state: false, extra: [1, 2] }), decide(m, { state: "", questions: {} })]; });
+}
+for (const script of [...BROKEN, "nousage", "other", "slowhead"]) add(`systemone/answer/${script}`, (rows) => { builtin(rows, "openrouter", [script]); return [decide(`openrouter/${decider("openrouter")}`)]; });
+add("systemone/base-urls", (rows) => ["", "/", "/v1", "/v1/", "/v1/systemone", "/x"].map((tail, i) => { builtin(rows, "nace", ["ok"], { priority: 1, name: `n${i}`, providerSpecificData: { baseUrl: ` http://127.0.0.1:MOCK${tail} ` } }); return decide(`nace/${decider("nace")}`, {}, { "x-connection-id": rows.connections.at(-1).id }); }).concat(times(3, decide(`nace/${decider("nace")}`))));
+add("systemone/cloudflare-without-account", (rows) => { rows.connections.push(account("cloudflare-ai", "ok")); return [decide(`cloudflare-ai/${decider("cloudflare-ai")}`)]; });
+add("systemone/refused", (rows) => { builtin(rows, "nace", ["ok"]); const m = `nace/${decider("nace")}`; return [...REFUSED("/v1/systemone", { state: 1, questions: { a: "b" } }, m), decide(m, { state: null }), decide(m, { questions: [] }), decide(m, { questions: "x" }), { ...decide(m), path: "/systemone" }]; });
+add("systemone/keys", limitedKeys("/v1/systemone", "systemone", decide, "nace", decider("nace")));
+
+// Images.
+const draw = (model, more = {}, headers, query = "") => post(`/v1/images/generations${query}`, { model, prompt: "Kucing oren", ...more }, headers);
+const PAINTERS = Object.keys(MEDIA).filter((id) => MEDIA[id].imageConfig);
+const painter = (id) => (models[aliases.idToAlias?.[id] || id] || models[id] || []).find((m) => (m.type || m.kind) === "image")?.id || "img-1";
+const INLINE = `data:image/png;base64,${PIXEL}`;
+const WISHES = { n: 2, size: "1792x1024", quality: "hd", style: "vivid", response_format: "b64_json", output_format: "WebP", watermark: false, prompt_extend: true, image: INLINE, seed: 7, guidance: "", steps: 4, width: "640", user: "u" };
+for (const id of [...PAINTERS, "deepseek"]) {
+  add(`images/provider/${id}`, (rows) => {
+    builtin(rows, id, ["ok"]);
+    const m = `${id}/${painter(id)}`;
+    return [draw(m), draw(m, WISHES), draw(m, { images: [INLINE, "https://x.example/b.png"], size: "5x", n: 0, mask: INLINE }), draw(m, { output_format: "jpeg" }, {}, "?response_format=binary")];
+  });
+}
+for (const m of ["stable-image-ultra", "sd3.5-large"]) add(`images/stability/${m}`, (rows) => { builtin(rows, "stability-ai", ["ok"]); return [draw(`stability-ai/${m}`, { size: "1024x1536", style: "anime" })]; });
+for (const m of ["gen4_turbo"]) add(`images/runway/${m}`, (rows) => { builtin(rows, "runwayml", ["ok"], { providerSpecificData: { enabledModels: [m] } }); return [draw(`runwayml/${m}`), draw(`runwayml/${m}`, { image: INLINE, size: "1024x1792" })]; });
+for (const m of ["@cf/black-forest-labs/flux-2-dev", "@cf/black-forest-labs/flux-1-schnell"]) {
+  add(`images/cloudflare/${m.split("/")[2]}`, (rows) => { builtin(rows, "cloudflare-ai", ["ok"], { providerSpecificData: { enabledModels: [m] } }); return [draw(`cloudflare-ai/${m}`, { ...WISHES, prompt: "dua\nbaris\r\n\"kutip\"" }), draw(`cloudflare-ai/${m}`, { size: "x", width: null, height: "tinggi", image: [1, 2, 300], maskImage: " ", mask: "http://127.0.0.1:MOCK/files/pixel.png" }), draw(`cloudflare-ai/${m}`, { image: "http://127.0.0.1:MOCK/files/gone.png" })]; });
+}
+add("images/cloudflare/no-account", (rows) => { rows.connections.push(account("cloudflare-ai", "ok")); return [draw(`cloudflare-ai/${painter("cloudflare-ai")}`)]; });
+add("images/huggingface/models", (rows) => {
+  const m = "huggingface/black-forest-labs/FLUX.1-Kontext-dev";
+  builtin(rows, "huggingface", ["ok"]);
+  return [draw(m), draw(m, { image: INLINE }), draw(m, { images: [`  ${PIXEL} `] }), draw(m, { image: "http://127.0.0.1:MOCK/files/pixel.png" }), draw(m, { image: "http://127.0.0.1:MOCK/files/gone.png" }), draw("huggingface/tidak/ada")];
+});
+add("images/huggingface/own-address", (rows) => { builtin(rows, "huggingface", ["ok"], { providerSpecificData: { baseUrl: " http://127.0.0.1:MOCK/hf-own// ", enabledModels: ["a/b", "a/../b"] } }); return [draw("huggingface/a/b"), draw("huggingface/a/../b")]; });
+for (const script of [...BROKEN, "odd", "url", "gone", "inline", "cut0"]) add(`images/answer/openai/${script}`, (rows) => { builtin(rows, "openai", [script]); return [draw(`openai/${painter("openai")}`), draw(`openai/${painter("openai")}`, {}, {}, "?response_format=binary")]; });
+for (const script of ["odd", "badjson", "e429", "e401"]) for (const id of ["gemini", "stability-ai", "huggingface"]) add(`images/answer/${id}/${script}`, (rows) => { builtin(rows, id, [script]); return [draw(`${id}/${painter(id)}`)]; });
+for (const script of ["odd", "text", "url", "inline", "data", "queued", "bytes", "badjson", "e400"]) add(`images/answer/cloudflare-ai/${script}`, (rows) => { builtin(rows, "cloudflare-ai", [script]); return [draw(`cloudflare-ai/${painter("cloudflare-ai")}`)]; });
+for (const id of ["fal-ai", "black-forest-labs", "runwayml", "nanobanana"]) for (const script of ["odd", "badurl", "refused", "refused2", "pollfail", "failed", "failed2", "none", "single", "plainlist", "twice", "e500", "badjson"]) add(`images/polled/${id}/${script}`, (rows) => { builtin(rows, id, [script]); return [draw(`${id}/${painter(id)}`)]; });
+add("images/accounts/next", (rows) => { const m = `openai/${painter("openai")}`; builtin(rows, "openai", ["e429", "e500", "ok"]); return [...times(2, draw(m)), draw(m, {}, { "x-connection-id": rows.connections[2].id })]; });
+add("images/accounts/none-left", (rows) => { builtin(rows, "openai", ["e429", "e500"]); return times(3, draw(`openai/${painter("openai")}`)); });
+add("images/accounts/final", (rows) => { builtin(rows, "openai", ["e400", "ok"]); return [draw(`openai/${painter("openai")}`)]; });
+add("images/accounts/none", () => [draw(`openai/${painter("openai")}`), draw(`sdwebui/${painter("sdwebui")}`)]);
+add("images/accounts/waited", (rows) => { builtin(rows, "openai", ["ok"], { rateLimitedUntil: later(-5), testStatus: "unavailable", lastError: "Too fast", errorCode: 429, backoffLevel: 2 }); return [draw(`openai/${painter("openai")}`)]; });
+add("images/combos", (rows) => { builtin(rows, "openai", ["e500"]); builtin(rows, "xai", ["ok"]); combo(rows, "gambar", [`openai/${painter("openai")}`, `xai/${painter("xai")}`]); combo(rows, "luar", ["gambar", "nowhere/x"]); return [draw("gambar"), draw("combo/gambar", {}, {}, "?response_format=binary"), draw("luar"), draw("combo/tidak")]; });
+add("images/combos-round-robin", (rows) => { builtin(rows, "openai", ["ok"]); builtin(rows, "xai", ["ok"]); combo(rows, "gambar", [`openai/${painter("openai")}`, `xai/${painter("xai")}`]); return { steps: times(4, draw("gambar")), settings: { comboStrategy: "round-robin" } }; });
+add("images/refused", (rows) => { const m = `openai/${painter("openai")}`; builtin(rows, "openai", ["ok"]); return [...REFUSED("/v1/images/generations", { prompt: "x" }, m), draw(m, { prompt: "" }), draw("openai/gpt-5"), draw(`${aliases.idToAlias?.openai || "openai"}/${painter("openai")}`)]; });
+add("images/keys", limitedKeys("/v1/images/generations", "image", draw, "openai", painter("openai")));
+
+export const HOSTS = [...new Set([...JSON.stringify([PROVIDERS, MEDIA]).matchAll(/https:\/\/([a-zA-Z0-9.-]+[a-zA-Z0-9])/g)].map((m) => m[1]))];

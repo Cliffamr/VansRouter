@@ -916,6 +916,18 @@ pub fn b64url(data: impl AsRef<[u8]>) -> String {
     base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(data)
 }
 
+/// Turns `%41` into the byte it stands for; anything else stays.
+pub fn percent_decode(s: &str) -> Vec<u8> {
+    let b = s.as_bytes();
+    let digit = |i: usize| b.get(i).and_then(|c| char::from(*c).to_digit(16)).map(|d| d as u8);
+    let (mut out, mut i) = (Vec::with_capacity(b.len()), 0);
+    while i < b.len() {
+        let code = if b[i] == b'%' { digit(i + 1).zip(digit(i + 2)) } else { None };
+        out.push(code.map_or(b[i], |(high, low)| high * 16 + low));
+        i += if code.is_some() { 3 } else { 1 };
+    }
+    out
+}
 /// `encodeURIComponent`
 pub fn encode_uri_component(s: &str) -> String {
     let mut out = String::with_capacity(s.len());

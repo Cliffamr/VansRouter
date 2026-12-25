@@ -3,12 +3,14 @@
 use crate::node::Node;
 use crate::reply::{Body as Content, Chunks, Reply};
 use crate::state::{blocking, App, Client};
+use crate::kinds::{self, Kind};
 use crate::{chat, dashboard, guard, log, models};
 use axum::body::{Body, Bytes};
 use axum::extract::{ConnectInfo, Request, State};
 use axum::http::{header, request::Parts, Method};
 use axum::response::Response;
 use futures_util::StreamExt;
+use std::future::Future;
 use std::net::SocketAddr;
 use std::pin::Pin;
 use std::sync::{Arc, Mutex, OnceLock, PoisonError};
@@ -74,6 +76,9 @@ pub async fn answer(State(server): State<Arc<Server>>, ConnectInfo(peer): Connec
     guard::identify(request.headers_mut(), peer.ip());
     let Some(app) = server.app() else { return server.node.forward(request).await };
     let path = request.uri().path();
+    if request.method() == Method::POST && let Some(kind) = endpoint(path).and_then(Kind::at) {
+        return order(app, request, kind).await;
+    }
     match endpoint(path) {
         Some("chat/completions" | "messages" | "responses") if request.method() == Method::POST => talk(app, request).await,
         Some(e) if request.method() == Method::GET && (e == "models" || e.starts_with("models/")) && e != "models/info" => {
@@ -86,8 +91,7 @@ pub async fn answer(State(server): State<Arc<Server>>, ConnectInfo(peer): Connec
 }
 
 async fn list(app: Arc<App>, request: Request, kind: Option<String>) -> Response {
-    let settings = blocking(|| settings::get(&app.db));
-    if settings.is_ok_and(|s| guard::may_use_models(&app, &s, request.headers(), request.uri()))
+    if settings_for(&app, &request).is_some()
         && let Ok(reply) = models::answer(&app, &guard::object(request.headers()), kind.as_deref()).await
     {
         return reply.into_response(CancellationToken::new());
@@ -95,7 +99,7 @@ async fn list(app: Arc<App>, request: Request, kind: Option<String>) -> Response
     app.node.forward(request).await
 }
 
-// ── chat ────────────────────────────────────────────────────────────────────
+// ── requests with a body ────────────────────────────────────────────────────
 
 fn max_body() -> f64 {
     let set = ["VANSROUTER_MAX_BODY_BYTES", "NINEROUTER_MAX_BODY_BYTES"].iter().find_map(|n| js::env(n).filter(|v| !v.is_empty()));
@@ -126,33 +130,62 @@ async fn drain(mut rest: axum::body::BodyDataStream) {
     let all = async { while let Some(Ok(_)) = rest.next().await {} };
     let _ = tokio::time::timeout(Duration::from_secs(60), all).await;
 }
-
-async fn talk(app: Arc<App>, request: Request) -> Response {
-    let settings = match blocking(|| settings::get(&app.db)) {
-        Ok(s) if guard::may_use_models(&app, &s, request.headers(), request.uri()) => s,
-        _ => return app.node.forward(request).await,
-    };
-    let (parts, body) = request.into_parts();
-    let gone = CancellationToken::new();
-    let responses = endpoint(parts.uri.path()) == Some("responses");
-    let refuse = |status, text: &str, why: &str| {
-        // The Responses route reads the body before the chat handler, silently.
-        if !responses {
-            log::warn("CHAT", why);
-        }
-        Reply::error(status, text, &vec![]).into_response(gone.clone())
-    };
+/// `readBoundedJson(request)`; `Err` holds the refusal and whether the size was
+/// the reason.
+async fn read_json(parts: &Parts, body: Body) -> Result<(Bytes, Value), (Reply, bool)> {
     let max = max_body();
-    let bytes = match read(&parts, body, max).await {
-        Ok(bytes) => bytes,
+    match read(parts, body, max).await {
         Err(size) => {
             let (size, max) = (js::num_to_string(size), js::num_to_string(max));
             let text = format!("Request body too large ({size} bytes, limit {max}). Raise NINEROUTER_MAX_BODY_BYTES to accept it.");
-            return refuse(413, &text, "Body too large");
+            Err((Reply::error(413, &text, &vec![]), true))
         }
-    };
-    let Some((bytes, mut body)) = bytes.and_then(|b| js::parse_bytes(&b).ok().map(|v| (b, v))) else {
-        return refuse(400, "Invalid JSON body", "Invalid JSON body");
+        Ok(bytes) => {
+            let json = bytes.and_then(|b| js::parse_bytes(&b).ok().map(|v| (b, v)));
+            json.ok_or_else(|| (Reply::error(400, "Invalid JSON body", &vec![]), false))
+        }
+    }
+}
+
+/// The settings, unless Node has to decide whether this client may come in.
+fn settings_for(app: &App, request: &Request) -> Option<Arc<Value>> {
+    let settings = blocking(|| settings::get(&app.db)).ok()?;
+    guard::may_use_models(app, &settings, request.headers(), request.uri()).then_some(settings)
+}
+fn client_of(parts: &Parts, body_bytes: usize) -> Client {
+    Client {
+        path: parts.uri.path().to_owned(),
+        target: parts.uri.path_and_query().map_or(String::new(), |p| p.as_str().to_owned()),
+        headers: guard::object(&parts.headers),
+        model: String::new(),
+        api_key: String::new(),
+        key: Value::Null,
+        body_bytes,
+        gone: CancellationToken::new(),
+    }
+}
+/// Runs the work on its own, so that it can clean up after a client that left.
+async fn run(gone: CancellationToken, work: impl Future<Output = Reply> + Send + 'static) -> Response {
+    let work = tokio::spawn(work);
+    let watch = gone.clone().drop_guard();
+    let reply = work.await.unwrap_or_else(|_| Reply::error(500, "Internal server error", &vec![]));
+    watch.disarm();
+    reply.into_response(gone)
+}
+
+async fn talk(app: Arc<App>, request: Request) -> Response {
+    let Some(settings) = settings_for(&app, &request) else { return app.node.forward(request).await };
+    let (parts, body) = request.into_parts();
+    let responses = endpoint(parts.uri.path()) == Some("responses");
+    let (bytes, mut body) = match read_json(&parts, body).await {
+        Ok(body) => body,
+        Err((refusal, too_large)) => {
+            // The Responses route reads the body before the chat handler, silently.
+            if !responses {
+                log::warn("CHAT", if too_large { "Body too large" } else { "Invalid JSON body" });
+            }
+            return refusal.into_response(CancellationToken::new());
+        }
     };
     crate::http::use_settings(&settings);
     if !blocking(|| chat::is_served_here(&app, &settings, &body)) {
@@ -166,22 +199,28 @@ async fn talk(app: Arc<App>, request: Request) -> Response {
         }
         size = js::to_utf8(&js::stringify(&body)).len();
     }
-    let client = Client {
-        path: parts.uri.path().to_owned(),
-        target: parts.uri.path_and_query().map_or(String::new(), |p| p.as_str().to_owned()),
-        headers: guard::object(&parts.headers),
-        model: String::new(),
-        api_key: String::new(),
-        key: Value::Null,
-        body_bytes: size,
-        gone: gone.clone(),
+    let client = client_of(&parts, size);
+    run(client.gone.clone(), chat::handle(app, settings, client, body)).await
+}
+
+async fn order(app: Arc<App>, request: Request, kind: Kind) -> Response {
+    let Some(settings) = settings_for(&app, &request) else { return app.node.forward(request).await };
+    let (parts, body) = request.into_parts();
+    let (bytes, body) = match read_json(&parts, body).await {
+        Ok(body) => body,
+        Err((refusal, _)) => {
+            if kind.is_loud() {
+                log::warn(kind.tag(), "Invalid JSON body");
+            }
+            return refusal.into_response(CancellationToken::new());
+        }
     };
-    // Runs on its own, so that it can clean up after a client that left.
-    let work = tokio::spawn(chat::handle(app, settings, client, body));
-    let watch = gone.clone().drop_guard();
-    let reply = work.await.unwrap_or_else(|_| Reply::error(500, "Internal server error", &vec![]));
-    watch.disarm();
-    reply.into_response(gone)
+    crate::http::use_settings(&settings);
+    if !blocking(|| kinds::is_served_here(&app, &settings, kind, &body)) {
+        return app.node.forward(Request::from_parts(parts, bytes.into())).await;
+    }
+    let client = client_of(&parts, bytes.len());
+    run(client.gone.clone(), kinds::handle(app, settings, client, kind, body)).await
 }
 
 // ── answers ─────────────────────────────────────────────────────────────────

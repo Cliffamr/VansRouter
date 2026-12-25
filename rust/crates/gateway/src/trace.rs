@@ -135,7 +135,7 @@ impl Trace {
         let known = if known.t() { known } else { obj! { "prompt_tokens": input, "completion_tokens": output } };
         let opt = |s: &str| (!s.is_empty()).then(|| Value::from(s));
         self.live.save_usage(obj! {
-            "provider": self.provider.as_str(), "model": self.model.as_str(), "tokens": known, "timestamp": js::iso_now(),
+            "provider": self.provider.as_str(), "model": self.model.as_str(), "tokens": known,
             "connectionId": js::M(opt(&self.connection)), "apiKey": js::M(opt(&self.api_key)), "endpoint": some(&self.endpoint),
         });
     }

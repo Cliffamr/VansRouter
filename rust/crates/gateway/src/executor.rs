@@ -49,15 +49,18 @@ fn own_base<'a>(credentials: &'a Value, fallback: &'a str) -> &'a str {
     credentials.g("providerSpecificData").g("baseUrl").nes().unwrap_or(fallback)
 }
 
+/// `resolveOllamaLocalHost(credentials)`
+pub fn ollama_host(credentials: &Value) -> &str {
+    let own = js::trim(credentials.g("providerSpecificData").g("baseUrl").s());
+    trim_slash(if own.is_empty() { "http://localhost:11434" } else { own })
+}
+
 pub fn build_url(provider: &str, model: &str, stream: bool, credentials: &Value) -> Result<String, Failed> {
     let c = config(provider);
     let psd = credentials.g("providerSpecificData");
     let rt = credentials.g("runtimeTransport");
     match provider {
-        "ollama-local" => {
-            let host = psd.g("baseUrl").s().trim();
-            return Ok(format!("{}/api/chat", trim_slash(if host.is_empty() { "http://localhost:11434" } else { host })));
-        }
+        "ollama-local" => return Ok(format!("{}/api/chat", ollama_host(credentials))),
         "xiaomi-tokenplan" => {
             let regions = c.g("regions");
             let base = regions.g(psd.g("region").s()).nes().unwrap_or_else(|| regions.g(c.g("defaultRegion").s()).s());
@@ -495,10 +498,12 @@ impl Upstream {
             return Ok(Some(c));
         }
         if let Some(r) = &mut self.rest {
-            match r.chunk().await {
-                Ok(Some(c)) => return Ok(Some(c)),
-                Ok(None) => {}
-                Err(e) => self.broken = Some(Failed { message: "terminated".into(), cause: http::describe(&e, &self.url).cause }),
+            let ended = |cause| Some(Failed { message: "terminated".into(), cause });
+            match tokio::time::timeout(http::SILENCE, r.chunk()).await {
+                Ok(Ok(Some(c))) => return Ok(Some(c)),
+                Ok(Ok(None)) => {}
+                Ok(Err(e)) => self.broken = ended(http::describe(&e, &self.url).cause),
+                Err(_) => self.broken = ended(Some("UND_ERR_BODY_TIMEOUT: Body Timeout Error".into())),
             }
             self.rest = None;
         }
@@ -513,6 +518,11 @@ impl Upstream {
     }
     pub async fn text(&mut self) -> Result<String, Failed> {
         Ok(decode(&self.bytes().await?))
+    }
+    /// `response.json()`
+    pub async fn json(&mut self) -> Result<Value, Failed> {
+        let text = self.text().await?;
+        js::parse(&text).map_err(|_| Failed::new(vr_core::json_error::message(&text)))
     }
 }
 /// `response.text()`: UTF-8, without a byte order mark.
@@ -563,7 +573,8 @@ impl From<Failed> for Thrown {
 }
 
 const CONNECT_TIMEOUT_MS: u64 = 60_000;
-fn connect_timeout(provider: &str) -> Duration {
+/// How long a provider may take until its answer begins.
+pub fn connect_timeout(provider: &str) -> Duration {
     let own = config(provider).g("timeoutMs").num().filter(|n| *n > 0.0).map(|n| n as u64);
     let env = || js::env("FETCH_CONNECT_TIMEOUT_MS").and_then(|v| js::parse_int(&v)).filter(|n| *n > 0.0).map(|n| n as u64);
     Duration::from_millis(own.or_else(env).unwrap_or(CONNECT_TIMEOUT_MS))

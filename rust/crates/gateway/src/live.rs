@@ -251,7 +251,13 @@ impl Live {
         }
     }
 
-    pub fn save_usage(&self, entry: Value) {
+    /// Every entry gets a time of its own. Equal requests within the same
+    /// millisecond would otherwise count as one.
+    pub fn save_usage(&self, mut entry: Value) {
+        static LAST: Mutex<i64> = Mutex::new(0);
+        let mut last = LAST.lock().unwrap_or_else(PoisonError::into_inner);
+        *last = js::now_ms().max(*last + 1);
+        entry.set("timestamp", js::iso(*last));
         let _ = self.jobs.send(Job::Usage(entry));
     }
     /// `build` only runs when the inspector is on.

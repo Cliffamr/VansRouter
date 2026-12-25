@@ -163,6 +163,11 @@ fn fake_compress(sent: &Value) -> Value {
 }
 
 pub static TABLE: &[(&str, Call)] = &[
+    ("src/JSON.parse", |a| {
+        let why = vr_core::json_error::message(a.s(0));
+        assert_eq!(js::parse(a.s(0)).is_ok(), why.is_empty(), "js::parse sees it differently");
+        why.into()
+    }),
     // concerns/toolCall.js
     ("translator/concerns/toolCall.js#fitToolName", |a| if a.v(0).is_string() { c::fit_tool_name(a.s(0), or_n(a, 1, 64.0) as usize, &set_of(a.v(2))).into() } else { a.v(0).clone() }),
     ("translator/concerns/toolCall.js#ensureFittedToolNames", |a| {

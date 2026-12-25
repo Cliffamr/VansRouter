@@ -1,9 +1,9 @@
 //! Groups of models behind one name: port of `open-sse/services/combo.js` and
 //! `emptyFailover.js`. "Smart" combos stay in Node.
 
-use crate::chat::{Chat, Target};
 use crate::log;
 use crate::reply::{Body, Chunks, Reply};
+use crate::state::{Job, Later};
 use bytes::Bytes;
 use futures_util::StreamExt;
 use std::collections::HashMap;
@@ -11,6 +11,7 @@ use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 use tokio::task::JoinSet;
 use tokio::time::Instant;
+use tokio_util::sync::CancellationToken;
 use vr_core::js::{self, J, JMut, Value, NULL};
 use vr_core::jsre;
 use vr_core::obj;
@@ -275,9 +276,25 @@ fn status_of(status: u16) -> Value {
     obj! { "status": status }
 }
 
+/// Limits a combo puts on one of its models.
+#[derive(Default)]
+pub struct Target {
+    pub cancel: Option<CancellationToken>,
+    pub max_queue: Option<f64>,
+}
+/// Asks one model.
+pub type One<'a> = &'a (dyn Fn(Arc<Value>, String, Target) -> Later<Reply> + Sync);
+
+/// How the models of a combo take turns.
+pub fn strategy_of<'a>(settings: &'a Value, combo: &str) -> &'a str {
+    let own = settings.g("comboStrategies").g(combo).g("fallbackStrategy").nes();
+    own.or(settings.g("comboStrategy").nes()).unwrap_or("fallback")
+}
+
 /// `handleComboChat({ … })`
-pub async fn run(chat: &Arc<Chat>, body: &Arc<Value>, models: &[String], name: &str, strategy: &str, options: &Value) -> Reply {
-    let mut models = chat.app.rotations.order(models, name, strategy, chat.settings.g("comboStickyRoundRobinLimit"));
+pub async fn run(job: &Job, body: &Arc<Value>, models: &[String], name: &str, one: One<'_>) -> Reply {
+    let (strategy, options) = (strategy_of(&job.settings, name), job.settings.g("comboStrategies").g(name));
+    let mut models = job.app.rotations.order(models, name, strategy, job.settings.g("comboStickyRoundRobinLimit"));
     let needed = required(body);
     if !needed.is_empty() {
         let first = models[0].clone();
@@ -292,18 +309,18 @@ pub async fn run(chat: &Arc<Chat>, body: &Arc<Value>, models: &[String], name: &
     let mut refused: Option<Reply> = None;
     let total = models.len();
     for (i, model) in models.iter().enumerate() {
-        if chat.client.gone.is_cancelled() {
+        if job.client.gone.is_cancelled() {
             log::info("COMBO", "External signal aborted — stopping combo fallback");
             return message(499, "Client disconnected");
         }
         log::info("COMBO", format!("Trying model {}/{total}: {model}", i + 1));
         let is_last = i + 1 == total;
         let mut r = match limit {
-            None => chat.one(body.clone(), model.clone(), Target::default()).await,
+            None => one(body.clone(), model.clone(), Target::default()).await,
             Some(ms) => {
-                let cancel = chat.client.gone.child_token();
+                let cancel = job.client.gone.child_token();
                 let target = Target { cancel: Some(cancel.clone()), max_queue: queue };
-                let answer = tokio::spawn(chat.one(body.clone(), model.clone(), target));
+                let answer = tokio::spawn(one(body.clone(), model.clone(), target));
                 match tokio::time::timeout(Duration::from_millis(ms as u64), answer).await {
                     Ok(Ok(r)) => r,
                     Ok(Err(e)) => {
@@ -480,13 +497,14 @@ fn ask_again(body: &Value, text: String) -> Value {
 }
 
 /// `handleFusionChat({ … })`
-pub async fn fuse(chat: &Arc<Chat>, body: &Arc<Value>, models: &[String], name: &str, options: &Value) -> Reply {
+pub async fn fuse(job: &Job, body: &Arc<Value>, models: &[String], name: &str, one: One<'_>) -> Reply {
+    let options = job.settings.g("comboStrategies").g(name);
     let panel: Vec<&String> = models.iter().filter(|m| !m.is_empty()).collect();
     if panel.is_empty() {
         return message(400, "Fusion combo has no models");
     }
     if panel.len() == 1 {
-        return chat.one(body.clone(), panel[0].clone(), Target::default()).await;
+        return one(body.clone(), panel[0].clone(), Target::default()).await;
     }
     let tuning = options.g("fusionTuning");
     let setting = |key: &str, default: f64| tuning.opt(key).map_or(default, js::to_number);
@@ -507,7 +525,7 @@ pub async fn fuse(chat: &Arc<Chat>, body: &Arc<Value>, models: &[String], name: 
     let mut calls = JoinSet::new();
     for (i, model) in panel.iter().enumerate() {
         // The set only waits: a late answer still finishes and is counted.
-        let call = tokio::spawn(chat.one(ask.clone(), (*model).clone(), Target::default()));
+        let call = tokio::spawn(one(ask.clone(), (*model).clone(), Target::default()));
         calls.spawn(async move { (i, call.await) });
     }
     let begun = Instant::now();
@@ -552,8 +570,8 @@ pub async fn fuse(chat: &Arc<Chat>, body: &Arc<Value>, models: &[String], name: 
     }
     if let [(model, _)] = answers.as_slice() {
         log::info("FUSION", format!("Only {model} succeeded — answering directly (no fusion)"));
-        return chat.one(body.clone(), model.clone(), Target::default()).await;
+        return one(body.clone(), model.clone(), Target::default()).await;
     }
     log::info("FUSION", format!("Judging {} answers with {judge}", answers.len()));
-    chat.one(Arc::new(ask_again(body, judge_prompt(&answers))), judge, Target::default()).await
+    one(Arc::new(ask_again(body, judge_prompt(&answers))), judge, Target::default()).await
 }

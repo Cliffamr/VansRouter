@@ -155,29 +155,29 @@ pub fn credentials(db: &Db, proxies: &Proxies, provider: &str, exclude: &[String
 }
 
 /// `markAccountUnavailable`: locks the account when another one should be tried.
-/// Returns whether to fall back, and for how long this one is out.
-pub fn mark_unavailable(db: &Db, connection: &str, status: u16, error: &str, provider: &str, model: &str, resets_at: Option<f64>) -> Result<(bool, f64)> {
+/// Returns whether that is so. Without `lock` it only tells.
+pub fn mark_unavailable(db: &Db, connection: &str, status: u16, error: &str, provider: &str, model: &str, lock: bool) -> Result<bool> {
     if connection.is_empty() || connection == "noauth" {
-        return Ok((false, 0.0));
+        return Ok(false);
     }
     let text: Value = error.into();
     let id = resolve_provider_id(provider);
     let conn = connections::list(db, Some(provider), None)?.into_iter().find(|c| c.g("id") == connection).unwrap_or_default();
     let level = if conn.g("backoffLevel").t() { js::to_number(conn.g("backoffLevel")) } else { 0.0 };
-    let now = js::now_ms() as f64;
     let (cooldown, next_level) = if matches!(provider, "a6api" | "a6api-cli") && !matches!(status, 401 | 402 | 404) {
         (3000.0, 0.0)
-    } else if let Some(at) = resets_at.filter(|at| *at > now) {
-        ((at - now).min(fb::MAX_RATE_LIMIT_COOLDOWN_MS), 0.0)
     } else if status == 429 {
         (classify429(&text, provider).1, level)
     } else {
         let v = fb::check(status as f64, &text, level, id);
         if !v.fallback {
-            return Ok((false, 0.0));
+            return Ok(false);
         }
         (v.cooldown_ms, v.backoff_level.unwrap_or(level))
     };
+    if !lock {
+        return Ok(true);
+    }
     let reason = js::head(error, 200).into_owned();
     let mut update = fb::model_lock_update(model, cooldown);
     let lock_key = update.as_object().and_then(|o| o.keys().next().cloned()).unwrap_or_default();
@@ -192,7 +192,7 @@ pub fn mark_unavailable(db: &Db, connection: &str, status: u16, error: &str, pro
     if !provider.is_empty() && status != 0 && !reason.is_empty() {
         log::err(&format!("❌ {provider} [{status}]: {reason}"));
     }
-    Ok((true, cooldown))
+    Ok(true)
 }
 
 /// `clearAccountError`: after a success the model works again on this account.

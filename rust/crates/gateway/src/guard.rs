@@ -1,8 +1,9 @@
 //! Who is asking, and whether they may use the models: what `custom-server.js`
 //! reads from the socket, and the `/v1` part of `src/dashboardGuard.js`.
 
+use crate::reply::Reply;
+use crate::state::{blocking, App, Client};
 use crate::{auth, log};
-use crate::state::{blocking, App};
 use axum::http::header::HeaderMap;
 use axum::http::{HeaderValue, Uri};
 use std::net::IpAddr;
@@ -41,6 +42,26 @@ pub fn identify(headers: &mut HeaderMap, peer: IpAddr) {
     if !real.is_empty() || !chain.is_empty() {
         headers.insert("x-9r-via-proxy", HeaderValue::from_static("1"));
     }
+}
+
+/// Checks the client's API key when one is required, and remembers it.
+/// `loud`: with a line in the log for a refusal.
+pub fn admit(app: &App, settings: &Value, client: &mut Client, loud: bool) -> Result<(), Reply> {
+    client.api_key = auth::api_key(&client.headers).to_owned();
+    if !settings.g("requireApiKey").t() || auth::trusted(&app.data_dir, &client.headers) == Some(true) {
+        return Ok(());
+    }
+    if !client.api_key.is_empty() {
+        client.key = blocking(|| vr_store::keys::validate(&app.db, &client.api_key)).ok().flatten().unwrap_or_default();
+    }
+    if client.key.t() {
+        return Ok(());
+    }
+    let why = if client.api_key.is_empty() { "Missing API key" } else { "Invalid API key" };
+    if loud {
+        log::warn("AUTH", format!("{why} (requireApiKey=true)"));
+    }
+    Err(Reply::error(401, why, &vec![]))
 }
 
 /// `isLoopbackHostname(normalizeHostname(host))`

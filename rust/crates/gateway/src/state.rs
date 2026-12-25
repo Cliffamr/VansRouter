@@ -4,11 +4,15 @@ use crate::auth::Turns;
 use crate::combo::Rotations;
 use crate::http::Http;
 use crate::live::Live;
+use crate::log;
 use crate::models::Models;
 use crate::node::Node;
 use crate::proxy::Proxies;
+use crate::reply::Reply;
 use crate::semaphore::Semaphore;
+use std::future::Future;
 use std::path::PathBuf;
+use std::pin::Pin;
 use std::sync::Arc;
 use tokio::runtime::{Handle, RuntimeFlavor};
 use tokio_util::sync::CancellationToken;
@@ -45,6 +49,23 @@ impl App {
             rotations: Rotations::default(),
             models: Models::default(),
             node,
+        }
+    }
+    /// The answer while the circuit breaker keeps every way to a provider closed.
+    pub fn cut_off(&self, provider: &str, name: &str, how: &str) -> Option<Reply> {
+        if !self.breakers.fully_blocked(provider) {
+            return None;
+        }
+        let wait = self.breakers.shortest_cooldown_ms(provider);
+        log::warn("GATE", format!("{provider} circuit breaker OPEN {how} before credential lookup"));
+        let seconds = Some((wait + 999) / 1000).filter(|s| *s > 0).unwrap_or(30);
+        let text = format!("[{name}] Provider temporarily unavailable (circuit breaker open)");
+        Some(Reply::unavailable(503, &text, &js::iso(js::now_ms() + wait), &format!("{seconds}s"), &vec![]))
+    }
+    /// Counts a failure for the circuit breaker.
+    pub fn failed(&self, provider: &str, status: u16, message: &str, connection: &str, bucket: &str) {
+        if let Some(failures) = self.breakers.record_failure(provider, status, message, connection, bucket) {
+            log::warn("ProviderFailure", format!("{provider}:{bucket}: circuit breaker opened after {failures} failures"));
         }
     }
 }
@@ -84,6 +105,14 @@ impl Client {
         self.header("user-agent")
     }
 }
+
+/// One request, and what it may use.
+pub struct Job {
+    pub app: Arc<App>,
+    pub client: Client,
+    pub settings: Arc<Value>,
+}
+pub type Later<T> = Pin<Box<dyn Future<Output = T> + Send>>;
 
 /// First eight characters of an id, for logs.
 pub fn short(id: &str) -> String {

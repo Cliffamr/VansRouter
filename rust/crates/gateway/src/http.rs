@@ -11,6 +11,10 @@ use std::time::Duration;
 use vr_core::js::{self, J, Value};
 
 const MAX_CLIENTS: usize = 20;
+/// Limits of undici, the HTTP library in Node: until a connection stands, and
+/// how long a server may stay silent.
+const CONNECT: Duration = Duration::from_secs(10);
+pub const SILENCE: Duration = Duration::from_secs(300);
 
 pub type Headers = Vec<(String, String)>;
 
@@ -77,8 +81,12 @@ pub fn describe(e: &reqwest::Error, url: &str) -> Failed {
     let host = at.as_ref().and_then(|u| u.host_str()).unwrap_or_default().to_owned();
     let place = format!("{host}:{}", at.as_ref().and_then(|u| u.port_or_known_default()).unwrap_or(443));
     let last = chain.last().cloned().unwrap_or_default();
-    let cause = if all.contains("dns error") || all.contains("failed to lookup address") {
-        format!("ENOTFOUND: getaddrinfo ENOTFOUND {host}")
+    let cause = if e.is_connect() && e.is_timeout() {
+        format!("UND_ERR_CONNECT_TIMEOUT: Connect Timeout Error (attempted address: {place}, timeout: {}ms)", CONNECT.as_millis())
+    } else if all.contains("dns error") || all.contains("failed to lookup address") {
+        // glibc and musl word it differently.
+        let code = if all.contains("Temporary failure") || all.contains("Try again") { "EAI_AGAIN" } else { "ENOTFOUND" };
+        format!("{code}: getaddrinfo {code} {host}")
     } else if let Some(code) = os.and_then(|n| match n {
         111 | 61 | 10061 => Some("ECONNREFUSED"),
         110 | 60 | 10060 => Some("ETIMEDOUT"),
@@ -205,6 +213,7 @@ impl Http {
             .no_proxy()
             .user_agent(&self.agent)
             .pool_idle_timeout(self.keep_alive)
+            .connect_timeout(CONNECT)
             .tcp_nodelay(true)
             .danger_accept_invalid_certs(kind.insecure);
         if kind.fresh {
@@ -225,6 +234,11 @@ impl Http {
     }
 
     async fn send(&self, call: &Call<'_>, url: &str, headers: &[(String, String)], proxy: Option<&str>, fresh: bool) -> Result<reqwest::Response, Failed> {
+        match url::Url::parse(url) {
+            Err(_) => return Err(Failed { message: format!("Failed to parse URL from {url}"), cause: Some("ERR_INVALID_URL: Invalid URL".into()) }),
+            Ok(u) if !matches!(u.scheme(), "http" | "https") => return Err(Failed { message: "fetch failed".into(), cause: Some("unknown scheme".into()) }),
+            Ok(_) => {}
+        }
         let once = async |insecure: bool| {
             let client = self.client(Kind { proxy: proxy.map(str::to_owned), insecure, fresh })?;
             let mut r = client.request(call.method.clone(), url);
@@ -301,7 +315,7 @@ impl Http {
         } else {
             Policy::none()
         };
-        let mut b = reqwest::Client::builder().user_agent(&self.agent).redirect(policy).no_proxy();
+        let mut b = reqwest::Client::builder().user_agent(&self.agent).connect_timeout(CONNECT).redirect(policy).no_proxy();
         for c in &self.extra_roots {
             b = b.add_root_certificate(c.clone());
         }
