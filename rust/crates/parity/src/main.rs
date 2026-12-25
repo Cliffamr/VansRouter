@@ -2,6 +2,7 @@
 //! and compare results and argument mutations byte for byte.
 //! `replay --ids`: list the functions covered here (input for golden.mjs).
 
+mod scenario;
 mod table;
 
 use std::collections::BTreeMap;
@@ -97,6 +98,10 @@ fn main() {
     if args.first().map(String::as_str) == Some("--ids") {
         ids.keys().for_each(|k| println!("{k}"));
         return;
+    }
+    if args.first().map(String::as_str) == Some("--scenario") {
+        js::fixed::enable();
+        std::process::exit(scenario::run(&args[1], &args[2]));
     }
     let show: usize = args.iter().position(|a| a == "--show").and_then(|i| args.get(i + 1)?.parse().ok()).unwrap_or(2);
     let filter = args.get(1).filter(|a| !a.starts_with("--")).cloned().unwrap_or_default();

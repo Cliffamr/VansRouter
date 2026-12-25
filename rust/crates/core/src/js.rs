@@ -7,6 +7,7 @@
 
 pub use serde_json::{json, Map, Number, Value};
 use std::io;
+use std::sync::LazyLock;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 pub type Obj = Map<String, Value>;
@@ -213,6 +214,11 @@ impl JMut for Value {
     fn take_key(&mut self, k: &str) -> Value {
         self.gm(k).map(Value::take).unwrap_or(Value::Null)
     }
+}
+
+/// `{}`
+pub fn empty() -> Value {
+    Value::Object(Obj::new())
 }
 
 /// `{ ...base, ...over }`
@@ -710,7 +716,7 @@ pub fn iso_now() -> String {
 }
 /// `Date.parse(text)`; `None` is `NaN`.
 pub fn date_parse(text: &str) -> Option<i64> {
-    use chrono::{DateTime, Local, NaiveDate, NaiveDateTime, TimeZone};
+    use chrono::{DateTime, NaiveDate, NaiveDateTime};
     let t = trim(text);
     if t.is_empty() {
         return None;
@@ -723,7 +729,7 @@ pub fn date_parse(text: &str) -> Option<i64> {
             return Some(d.timestamp_millis());
         }
     }
-    let local = |d: NaiveDateTime| Local.from_local_datetime(&d).earliest().map(|d| d.timestamp_millis());
+    let local = |d: NaiveDateTime| Some(from_local(d));
     for f in ["%Y-%m-%dT%H:%M:%S%.f", "%Y-%m-%dT%H:%M", "%Y-%m-%d %H:%M:%S%.f", "%Y-%m-%d %H:%M"] {
         if let Ok(d) = NaiveDateTime::parse_from_str(t, f) {
             return local(d);
@@ -769,15 +775,40 @@ pub fn date_value(v: &Value) -> Option<i64> {
         _ => None,
     }
 }
-/// `toLocaleTimeString("en-US", { hour12: false, ... })`: midnight prints as 24.
+/// The process time zone: `TZ` by name (from the built-in database, as Node does, so it
+/// also works on images without tzdata), else the system setting.
+fn zone() -> Option<chrono_tz::Tz> {
+    static ZONE: LazyLock<Option<chrono_tz::Tz>> =
+        LazyLock::new(|| env("TZ").and_then(|t| t.trim_start_matches(':').parse().ok()));
+    *ZONE
+}
+/// `new Date(ms)` in local time.
+pub fn local(ms: i64) -> chrono::DateTime<chrono::FixedOffset> {
+    let t = chrono::DateTime::from_timestamp_millis(ms).unwrap_or_default();
+    match zone() {
+        Some(z) => t.with_timezone(&z).fixed_offset(),
+        None => t.with_timezone(&chrono::Local).fixed_offset(),
+    }
+}
+/// Timestamp of a local wall-clock time. Inside a skipped hour JS counts with the offset
+/// from before the change.
+pub fn from_local(t: chrono::NaiveDateTime) -> i64 {
+    let utc = t.and_utc().timestamp_millis();
+    let offset = |ms: i64| local(ms).offset().local_minus_utc() as i64 * 1000;
+    let before = offset(utc - offset(utc) - 86_400_000);
+    [utc - before, utc - offset(utc - before)].into_iter().find(|ms| utc - offset(*ms) == *ms).unwrap_or(utc - before)
+}
+/// Local midnight that starts the day (`setHours(0, 0, 0, 0)`).
+pub fn local_midnight(day: chrono::NaiveDate) -> i64 {
+    from_local(day.and_hms_opt(0, 0, 0).unwrap_or_default())
+}
+/// `toLocaleTimeString("en-US", { hour12: false, ... })`
 pub fn local_hms() -> String {
-    use chrono::Timelike;
-    let t = chrono::Local::now();
-    format!("{:02}:{:02}:{:02}", if t.hour() == 0 { 24 } else { t.hour() }, t.minute(), t.second())
+    local(now_ms()).format("%H:%M:%S").to_string()
 }
 pub fn uuid() -> String {
     if fixed::on() {
-        return fixed::UUID.into();
+        return fixed::uuid();
     }
     uuid::Uuid::new_v4().to_string()
 }
@@ -1040,6 +1071,17 @@ pub mod fixed {
     pub static SHIFT: AtomicI64 = AtomicI64::new(0);
     pub const NOW_MS: i64 = 1_700_000_000_123;
     pub const UUID: &str = "11111111-2222-4333-8444-555555555555";
+    static COUNT: AtomicI64 = AtomicI64::new(-1);
+    /// Hand out numbered ids instead of one fixed id, continuing after `n`.
+    pub fn number_uuids(n: i64) {
+        COUNT.store(n, Ordering::Relaxed);
+    }
+    pub(super) fn uuid() -> String {
+        if COUNT.load(Ordering::Relaxed) < 0 {
+            return UUID.into();
+        }
+        format!("00000000-0000-4000-8000-{:012}", COUNT.fetch_add(1, Ordering::Relaxed) + 1)
+    }
     pub fn enable() {
         ON.store(true, Ordering::Relaxed);
     }

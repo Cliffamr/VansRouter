@@ -1,0 +1,12 @@
+[package]
+name = "vr-store"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+description = "SQLite layer shared with the Node process (port of src/lib/db)"
+
+[dependencies]
+vr-core.workspace = true
+rusqlite.workspace = true
+chrono.workspace = true

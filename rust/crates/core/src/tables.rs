@@ -197,6 +197,11 @@ pub fn is_gemini4_model(model: &str) -> bool {
 
 // ── pricing ─────────────────────────────────────────────────────────────────
 
+/// `PROVIDER_PRICING[provider]?.[model]`
+pub fn provider_pricing(provider: &str, model: &str) -> Option<&'static Value> {
+    PRICING.g("provider").g(provider).opt(model)
+}
+
 /// `getPricingForModel(provider, model)`
 pub fn pricing_for_model(provider: &str, model: &str) -> &'static Value {
     static PATTERNS: LazyLock<Vec<Glob>> = LazyLock::new(|| globs(PRICING.g("pattern"), "pricing"));

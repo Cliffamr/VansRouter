@@ -1,7 +1,6 @@
 [workspace]
 resolver = "2"
-members = ["crates/core", "crates/translate", "crates/engine", "crates/parity"]
-
+members = ["crates/core", "crates/translate", "crates/engine", "crates/store", "crates/parity"]
 
 [workspace.package]
 version = "0.92.9"
@@ -12,6 +11,8 @@ publish = false
 [workspace.dependencies]
 vr-core = { path = "crates/core" }
 vr-translate = { path = "crates/translate" }
+vr-engine = { path = "crates/engine" }
+vr-store = { path = "crates/store" }
 serde = "1"
 serde_json = { version = "1", features = ["preserve_order", "float_roundtrip"] }
 regex = "1"
@@ -25,12 +26,14 @@ hmac = "0.12"
 hex = "0.4"
 rand = "0.8"
 chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
+chrono-tz = { version = "0.10", default-features = false, features = ["std"] }
 url = "2"
 encoding_rs = "0.8"
 uuid = { version = "1", features = ["v4"] }
 bytes = "1"
 futures-util = "0.3"
 tokio = { version = "1", features = ["full"] }
+rusqlite = { version = "0.32", features = ["bundled"] }
 
 [profile.dev]
 debug = "line-tables-only"

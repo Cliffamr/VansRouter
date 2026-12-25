@@ -20,4 +20,5 @@ hmac.workspace = true
 hex.workspace = true
 rand.workspace = true
 chrono.workspace = true
+chrono-tz.workspace = true
 uuid.workspace = true
