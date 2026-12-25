@@ -1,6 +1,6 @@
 [workspace]
 resolver = "2"
-members = ["crates/core", "crates/translate", "crates/parity"]
+members = ["crates/core", "crates/translate", "crates/engine", "crates/parity"]
 
 
 [workspace.package]
@@ -10,6 +10,8 @@ license = "MIT"
 publish = false
 
 [workspace.dependencies]
+vr-core = { path = "crates/core" }
+vr-translate = { path = "crates/translate" }
 serde = "1"
 serde_json = { version = "1", features = ["preserve_order", "float_roundtrip"] }
 regex = "1"
@@ -24,6 +26,7 @@ hex = "0.4"
 rand = "0.8"
 chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
 url = "2"
+encoding_rs = "0.8"
 uuid = { version = "1", features = ["v4"] }
 bytes = "1"
 futures-util = "0.3"

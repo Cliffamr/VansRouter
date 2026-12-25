@@ -9,6 +9,8 @@ import path from "node:path";
 
 export const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..");
 const PRIVATE = new Map();
+/** Import specifier → file used instead (parity tools only). */
+export const STUBS = new Map();
 export function exposePrivate(relFile, names) { PRIVATE.set(path.join(ROOT, relFile), names); }
 
 function onDisk(p) {
@@ -21,7 +23,8 @@ function onDisk(p) {
 registerHooks({
   resolve(spec, ctx, next) {
     let target = null;
-    if (spec.startsWith("@/")) target = onDisk(path.join(ROOT, "src", spec.slice(2)));
+    if (STUBS.has(spec)) target = STUBS.get(spec);
+    else if (spec.startsWith("@/")) target = onDisk(path.join(ROOT, "src", spec.slice(2)));
     else if (spec === "open-sse") target = onDisk(path.join(ROOT, "open-sse/index.js"));
     else if (spec.startsWith("open-sse/")) target = onDisk(path.join(ROOT, spec));
     else if (spec.startsWith(".") && ctx.parentURL?.startsWith("file:")) {

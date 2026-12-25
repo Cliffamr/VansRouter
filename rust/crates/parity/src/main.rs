@@ -77,6 +77,12 @@ fn first_diff(a: &Value, b: &Value, path: &str) -> String {
             }
             format!("{path}: length node {} rust {}", x.len(), y.len())
         }
+        (Value::String(x), Value::String(y)) if x.len() + y.len() > 300 => {
+            // Show the place where two long texts part.
+            let same = x.char_indices().zip(y.chars()).find(|((_, c), d)| c != d).map_or(x.len().min(y.len()), |((i, _), _)| i);
+            let from = (0..=same.saturating_sub(90)).rev().find(|i| x.is_char_boundary(*i)).unwrap_or(0);
+            format!("{path} at {same}: node …{} rust …{}", cut(&x[from..].into()), cut(&y[from..].into()))
+        }
         _ => format!("{path}: node {} rust {}", cut(a), cut(b)),
     }
 }
@@ -95,7 +101,8 @@ fn main() {
     let show: usize = args.iter().position(|a| a == "--show").and_then(|i| args.get(i + 1)?.parse().ok()).unwrap_or(2);
     let filter = args.get(1).filter(|a| !a.starts_with("--")).cloned().unwrap_or_default();
     js::fixed::enable();
-    std::panic::set_hook(Box::new(|_| {}));
+    static AT: std::sync::Mutex<String> = std::sync::Mutex::new(String::new());
+    std::panic::set_hook(Box::new(|i| *AT.lock().unwrap() = i.location().map(|l| l.to_string()).unwrap_or_default()));
     let file = std::fs::File::open(&args[0]).expect("golden file");
     let mut stats: BTreeMap<String, (usize, usize, Vec<String>)> = BTreeMap::new();
     for line in std::io::BufReader::with_capacity(1 << 20, file).lines() {
@@ -116,7 +123,7 @@ fn main() {
         match (&out, rec.opt("e")) {
             (Err(p), _) => {
                 let msg = p.downcast_ref::<String>().cloned().or(p.downcast_ref::<&str>().map(|s| s.to_string())).unwrap_or_default();
-                problem = Some(format!("PANIC {msg}"));
+                problem = Some(format!("PANIC {msg} at {}", AT.lock().unwrap()));
             }
             (Ok(v), Some(e)) if v.g("$err") != e.g("message") => problem = Some(format!("node threw {} rust returned {}", cut(e), cut(v))),
             (Ok(_), Some(_)) => {}
@@ -160,7 +167,7 @@ fn main() {
         }
     }
     let silent: Vec<_> = ids.keys().filter(|k| k.contains(&filter) && !stats.contains_key(*k)).collect();
-    if !silent.is_empty() {
+    if !silent.is_empty() && silent.len() < ids.len() / 3 {
         println!("no recorded calls: {}", silent.iter().map(|s| s.as_str()).collect::<Vec<_>>().join(", "));
     }
     println!("{} functions, {ok} equal, {bad} different", stats.len());

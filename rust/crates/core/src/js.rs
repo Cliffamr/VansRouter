@@ -691,7 +691,7 @@ pub fn normalize(v: &mut Value) {
 /// `Date.now()`
 pub fn now_ms() -> i64 {
     if fixed::on() {
-        return fixed::NOW_MS;
+        return fixed::NOW_MS + fixed::SHIFT.load(std::sync::atomic::Ordering::Relaxed);
     }
     SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_millis() as i64)
 }
@@ -1034,8 +1034,10 @@ pub mod map {
 
 /// Fixed clock and randomness for the parity tests (see parity/golden.mjs).
 pub mod fixed {
-    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::sync::atomic::{AtomicBool, AtomicI64, Ordering};
     static ON: AtomicBool = AtomicBool::new(false);
+    /// Milliseconds the fixed clock was moved forward.
+    pub static SHIFT: AtomicI64 = AtomicI64::new(0);
     pub const NOW_MS: i64 = 1_700_000_000_123;
     pub const UUID: &str = "11111111-2222-4333-8444-555555555555";
     pub fn enable() {

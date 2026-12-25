@@ -219,6 +219,13 @@ pub fn commandcode_to_openai_response(chunk: &Value, state: &mut Value) -> Resul
         state.set("finishReason", Value::Null);
         state.set("usage", Value::Null);
     }
+    if event.g("type").s().starts_with("tool-") && !state.has("toolIndexById") {
+        // A Responses client brings its own `responseId`; the JS version then
+        // never creates these and breaks on the first tool call.
+        state.set("toolIndex", 0);
+        state.set("toolIndexById", map::new());
+        state.set("openTools", map::new_set());
+    }
     let or_empty = |v: &Value| if v.t() { v.clone() } else { "".into() };
     let call = |idx: &Value, id: &Value, args: Value| {
         json!({ "tool_calls": [{ "index": idx, "id": id, "type": "function", "function": { "name": or_empty(event.g("toolName")), "arguments": args } }] })

@@ -1,0 +1,13 @@
+[package]
+name = "vr-engine"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+description = "Chat path of the gateway (port of open-sse handlers, services and utils)"
+
+[dependencies]
+vr-core.workspace = true
+vr-translate.workspace = true
+encoding_rs.workspace = true
+url.workspace = true

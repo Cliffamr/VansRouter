@@ -295,7 +295,8 @@ fn stop_text(state: &mut Value, out: &mut Vec<Value>) {
 }
 /// `state[key]++`, returning the old value.
 pub fn post_increment(state: &mut Value, key: &str) -> Value {
-    let v = opt_to_number(state.opt(key));
+    // `null` stands for `NaN`, left by an earlier increment of `undefined`.
+    let v = opt_to_number(state.opt(key).filter(|v| !v.is_null()));
     state.set(key, js::n(v + 1.0));
     js::n(v)
 }

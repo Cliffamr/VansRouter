@@ -7,14 +7,17 @@ import path from "node:path";
 import crypto from "node:crypto";
 import { syncBuiltinESMExports } from "node:module";
 import { encode, decode } from "./codec.mjs";
+import { drivers, inputs } from "./drivers.mjs";
 import { extra } from "./extra.mjs";
 
 const arg = (n, d) => { const i = process.argv.indexOf(`--${n}`); return i > 0 ? process.argv[i + 1] : d; };
 const NOW = 1_700_000_000_123, UUID = "11111111-2222-4333-8444-555555555555";
 const RealDate = Date;
+let shift = 0;
+globalThis.__shiftClock = (ms) => { shift = ms ? shift + ms : 0; };
 globalThis.Date = class extends RealDate {
-  constructor(...a) { if (a.length) super(...a); else super(NOW); }
-  static now() { return NOW; }
+  constructor(...a) { if (a.length) super(...a); else super(NOW + shift); }
+  static now() { return NOW + shift; }
 };
 Math.random = () => 0.5;
 crypto.randomUUID = () => UUID;
@@ -34,7 +37,8 @@ const fakeFetch = async (_url, init) => {
   }
   return new Response(JSON.stringify({ messages, tokens_before: 100, tokens_after: 60, tokens_saved: 40, config }));
 };
-const { exposePrivate, load } = await import("../scripts/js-hooks.mjs");
+const { exposePrivate, load, STUBS } = await import("../scripts/js-hooks.mjs");
+STUBS.set("@/lib/usageDb.js", path.join(import.meta.dirname, "usage-stub.mjs"));
 
 const ids = new Set(fs.readFileSync(arg("ids"), "utf8").split("\n").filter(Boolean));
 const MAX = Number(arg("max", 1500)), FUZZ = Number(arg("fuzz", 0)), dir = arg("in");
@@ -71,6 +75,7 @@ const RESPONSE_SOURCES = {
 const wanted = new Set(ids);
 if (ids.has(REQUEST)) Object.keys(REQUEST_SOURCES).forEach((k) => wanted.add(k));
 if (ids.has(RESPONSE)) Object.keys(RESPONSE_SOURCES).forEach((k) => wanted.add(k));
+if ([...ids].some((id) => id.includes("/utils/") || id.includes("/handlers/") || id.includes("/transformer/"))) [REQUEST, RESPONSE, ...Object.keys(REQUEST_SOURCES), ...Object.keys(RESPONSE_SOURCES)].forEach((k) => wanted.add(k));
 const calls = new Map(), seen = new Set();
 for (const f of fs.readdirSync(dir).filter((x) => x.endsWith(".jsonl")).sort()) {
   for (const line of fs.readFileSync(path.join(dir, f), "utf8").split("\n")) {
@@ -129,11 +134,11 @@ function mutate(args, id) {
     let o = v; for (const x of p.slice(0, -1)) o = o[x];
     const op = rnd(8);
     if (op <= 1) { if (Array.isArray(o)) o.splice(Number(k), 1); else delete o[k]; }
-    else if (op === 2) o[k] = VALUES[rnd(VALUES.length)];
+    else if (op === 2) o[k] = structuredClone(VALUES[rnd(VALUES.length)]);
     else if (op <= 5 && typeof o[k] === "string") o[k] = POOL[rnd(POOL.length)];
     else if (op === 6 && Array.isArray(o)) o.splice(Number(k), 0, structuredClone(o[rnd(o.length)]));
     else if (Array.isArray(o) && o.length > 1) { const j = rnd(o.length); [o[k], o[j]] = [o[j], o[k]]; }
-    else o[k] = VALUES[rnd(VALUES.length)];
+    else o[k] = structuredClone(VALUES[rnd(VALUES.length)]);
   }
   return v;
 }
@@ -172,11 +177,22 @@ const TARGETS = {
   "openai-responses": ["openai", "openai-compatible-responses-1", "opencode-go", "muse"],
 };
 const MODELS = ["gpt-5", "gpt-5.4", "gpt-4o-mini", "o3", "claude-sonnet-4-5", "claude-opus-5-5", "claude-opus-4.6", "claude-haiku-4-5", "gemini-3-pro", "gemini-3-flash", "gemini-2.5-flash", "gemini-4-pro", "deepseek-chat", "deepseek-v4", "deepseek-reasoner", "glm-5", "glm-4.6", "kimi-k2.5", "kimi-k3", "MiniMax-M2", "qwen3-max", "grok-4", "muse-spark-1.3", "step-3", "hunyuan-t1", "gpt-5(high)", "claude-sonnet-4-5(8192)", "gemini-3-pro(low)", "glm-5(none)", "unknown-model"];
-async function crossRequests(fn) {
+function clientBodies() {
   const bodies = {};
   for (const [id, f] of Object.entries(REQUEST_SOURCES)) for (const a of recorded(id)) (bodies[f] ??= []).push(a[1]);
   for (const a of recorded(REQUEST)) (bodies[a[0]] ??= []).push(a[3]);
   bodies.antigravity = (bodies.gemini ?? []).map((b) => ({ project: "p", model: "m", request: b }));
+  return bodies;
+}
+function providerChunks() {
+  const chunks = {};
+  for (const [id, f] of Object.entries(RESPONSE_SOURCES)) for (const a of recorded(id)) (chunks[f] ??= []).push(a[0]);
+  for (const a of recorded(RESPONSE)) (chunks[a[0]] ??= []).push(a[2]);
+  chunks.vertex = chunks.gemini;
+  return chunks;
+}
+async function crossRequests(fn) {
+  const bodies = clientBodies();
   for (const source of ["openai", "claude", "openai-responses", "gemini", "antigravity"]) for (const target of Object.keys(TARGETS)) {
     for (let i = 0; bodies[source]?.length && i < 150; i++) {
       const a = [source, target, pick(MODELS), pick(bodies[source]), rnd(3) > 0, { apiKey: "sk-test", rawHeaders: {} }, pick(TARGETS[target]), null, pick([[], [], ["image"], ["audio"]]), "conn-1"];
@@ -185,10 +201,7 @@ async function crossRequests(fn) {
   }
 }
 async function crossResponses(fn, initState) {
-  const chunks = {};
-  for (const [id, f] of Object.entries(RESPONSE_SOURCES)) for (const a of recorded(id)) (chunks[f] ??= []).push(a[0]);
-  for (const a of recorded(RESPONSE)) (chunks[a[0]] ??= []).push(a[2]);
-  chunks.vertex = chunks.gemini;
+  const chunks = providerChunks();
   for (const target of Object.keys(TARGETS)) for (const source of ["openai", "claude", "openai-responses", "antigravity", "gemini"]) {
     const list = chunks[target] ?? [];
     let state;
@@ -208,9 +221,11 @@ for (const [file, names] of byFile) {
   const mod = await load(file);
   globalThis.fetch = fakeFetch; // modules patch the global while loading
   for (const n of names) {
-    const id = `${file}#${n}`, fn = mod[n] ?? mod[`__rs_${n}`];
-    if (typeof fn !== "function") { process.stderr.write(`not a function: ${id}\n`); continue; }
-    const list = calls.get(id) ?? [];
+    const id = `${file}#${n}`, own = mod[n] ?? mod[`__rs_${n}`];
+    if (typeof own !== "function") { process.stderr.write(`not a function: ${id}\n`); continue; }
+    const fn = drivers[id] ? (...a) => drivers[id](mod, ...a) : own;
+    const list = drivers[id] ? [] : calls.get(id) ?? [];
+    for (const a of inputs(id, { chunks: providerChunks(), bodies: clientBodies(), targets: TARGETS, models: MODELS, rnd, pick, mutate })) await run(id, fn, a.map((x) => encode(x)), true);
     for (const a of extra[id]?.() ?? []) list.push(JSON.stringify({ f: id, a: a.map((x) => encode(x)) }));
     const step = Math.max(1, list.length / MAX);
     for (let i = 0; i < list.length; i += step) {
@@ -220,7 +235,7 @@ for (const [file, names] of byFile) {
     }
     if (id === REQUEST) await crossRequests(fn);
     if (id === RESPONSE) await crossResponses(fn, mod.initState);
-    if (!list.length) process.stderr.write(`no recorded calls: ${id}\n`);
+    if (!list.length && !stats.calls) process.stderr.write(`no recorded calls: ${id}\n`);
   }
 }
 fs.closeSync(out);
