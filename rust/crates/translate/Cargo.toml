@@ -1,0 +1,11 @@
+[package]
+name = "vr-translate"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+description = "Request/response translators and token savers (port of open-sse/translator and open-sse/rtk)"
+
+[dependencies]
+vr-core = { path = "../core" }
+url.workspace = true

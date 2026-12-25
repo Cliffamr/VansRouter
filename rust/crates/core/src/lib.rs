@@ -1,0 +1,7 @@
+//! Shared foundation of the Rust gateway: JS value semantics, JS regular
+//! expressions and the provider/model tables exported from the JS sources.
+
+#[macro_use]
+pub mod re;
+pub mod js;
+pub mod tables;
