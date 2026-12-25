@@ -29,6 +29,33 @@ ENV NEXT_TELEMETRY_DISABLED=1
 RUN pnpm run build && \
   node scripts/package-closure.cjs open /app/node_modules /app/runtime-deps
 
+# Step 1b: Compile the Rust gateway, also on the native host CPU. It answers model
+# requests and runs the Next.js server behind it. For another architecture clang
+# compiles the C parts (SQLite, ring) against the C headers of that architecture.
+FROM rust:1.100.1-alpine3.25@sha256:1906bb6dd3d6de828a5b0707f06fb35c1f1de4e79c3bceb0193df54e7caa6d32 AS rust-target
+FROM --platform=$BUILDPLATFORM rust:1.100.1-alpine3.25@sha256:1906bb6dd3d6de828a5b0707f06fb35c1f1de4e79c3bceb0193df54e7caa6d32 AS gateway
+ARG BUILDARCH
+ARG TARGETARCH
+WORKDIR /src
+COPY --from=rust-target /usr/include /target-libc/usr/include
+COPY rust/Cargo.toml rust/Cargo.lock ./
+COPY rust/crates ./crates
+RUN --mount=type=cache,target=/usr/local/cargo/registry \
+  --mount=type=cache,id=vansrouter-gateway-$TARGETARCH,target=/src/target \
+  case "${TARGETARCH:-amd64}" in \
+    amd64) triple=x86_64-unknown-linux-musl ;; \
+    arm64) triple=aarch64-unknown-linux-musl ;; \
+    *) echo "Unsupported arch: ${TARGETARCH:-amd64}"; exit 1 ;; \
+  esac && \
+  if [ "${TARGETARCH:-amd64}" != "${BUILDARCH:-amd64}" ]; then \
+    apk add --no-cache clang lld llvm && \
+    rustup target add "$triple" && \
+    export TARGET_CC=clang TARGET_AR=llvm-ar RUSTFLAGS="-Clinker=rust-lld" \
+      TARGET_CFLAGS="--target=$triple --sysroot=/target-libc"; \
+  fi && \
+  cargo build --release --locked --bin vansrouter --target "$triple" && \
+  install -D "target/$triple/release/vansrouter" /out/vansrouter
+
 # Step 2: Stage target-native runtime modules (better-sqlite3) for the TARGETPLATFORM.
 # The target binary is checksum-pinned and avoids running heavy Next.js build or extracting 500+ unrelated packages under QEMU.
 FROM node:22.23.4-alpine@sha256:fe4f6d74e20370acb04ad889077d14d0f64a9c8ea6a42bc60cddf1e844699914 AS native-deps
@@ -106,6 +133,8 @@ COPY --from=builder /app/.next/standalone ./
 RUN rm -rf /app/node_modules/open
 COPY --from=builder /app/runtime-deps/ ./node_modules/
 COPY --from=builder /app/custom-server.js ./custom-server.js
+# custom-server.js hands over to the gateway beside it, unless VANSROUTER_GATEWAY=0.
+COPY --from=gateway /out/vansrouter ./vansrouter
 COPY runtime-secrets.cjs ./runtime-secrets.cjs
 COPY --from=builder /app/open-sse ./open-sse
 # Next file tracing can omit sibling files; MITM runs server.js as a separate process.

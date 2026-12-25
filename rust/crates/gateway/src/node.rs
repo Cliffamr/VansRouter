@@ -19,9 +19,9 @@ use std::time::{Duration, Instant};
 use tokio::io::{AsyncBufReadExt, AsyncRead, BufReader};
 use tokio::net::TcpStream;
 use tokio::process::{Child, Command};
-use tokio::sync::watch;
+use tokio::sync::{watch, Notify};
 use tokio_util::sync::CancellationToken;
-use vr_core::js::{self, JMut, Value};
+use vr_core::js::{self, J, JMut, Value};
 
 /// How long requests wait for Node to start.
 const START: Duration = Duration::from_secs(120);
@@ -66,6 +66,8 @@ impl Default for Node {
 /// What runs Node.
 pub struct Launch {
     pub program: String,
+    /// Options for the program itself.
+    pub args: Vec<String>,
     pub script: PathBuf,
     /// The data folder this program uses, if one was asked for. Node has rules
     /// of its own for odd ones and must not end up with another.
@@ -79,14 +81,21 @@ impl Launch {
             if let Ok(exe) = std::env::current_exe() {
                 roots.extend(exe.ancestors().skip(1).take(5).map(PathBuf::from));
             }
-            let places = roots.iter().flat_map(|r| [r.join(".next/standalone/custom-server.js"), r.join("custom-server.js")]);
+            let places = roots.iter().flat_map(|r| [r.join("custom-server.js"), r.join(".next/standalone/custom-server.js")]);
             places.into_iter().find(|p| p.is_file())
         })?;
-        Some(Launch { program: js::env("VANSROUTER_NODE").unwrap_or_else(|| "node".into()), script, data_dir: None })
+        let args = js::env("VANSROUTER_NODE_ARGS").and_then(|a| js::parse(&a).ok()).unwrap_or(Value::Null);
+        Some(Launch {
+            program: js::env("VANSROUTER_NODE").unwrap_or_else(|| "node".into()),
+            args: args.arr().iter().filter_map(|a| Some(a.as_str()?.to_owned())).collect(),
+            script,
+            data_dir: None,
+        })
     }
     fn spawn(&self, port: u16, token: &str) -> std::io::Result<Child> {
         let port = port.to_string();
         Command::new(&self.program)
+            .args(&self.args)
             .arg(&self.script)
             .args(["--port", &port, "--hostname", "127.0.0.1"])
             .envs([("PORT", port.as_str()), ("HOSTNAME", "127.0.0.1"), ("VANSROUTER_FRONT_TOKEN", token), ("VANSROUTER_SHARED_DB", "1")])
@@ -102,7 +111,7 @@ fn free_port() -> std::io::Result<u16> {
     Ok(std::net::TcpListener::bind("127.0.0.1:0")?.local_addr()?.port())
 }
 /// Node's lines join ours, on the terminal and on the console page.
-fn relay(from: Option<impl AsyncRead + Unpin + Send + 'static>, write: fn(&str)) {
+fn relay(from: Option<impl AsyncRead + Unpin + Send + 'static>, write: impl Fn(&str) + Send + 'static) {
     let Some(from) = from else { return };
     tokio::spawn(async move {
         let (mut from, mut line) = (BufReader::new(from), Vec::new());
@@ -128,7 +137,8 @@ impl Node {
                     return 1;
                 }
             };
-            relay(child.stdout.take(), log::out);
+            let told = Arc::new(Notify::new());
+            relay(child.stdout.take(), self.listener(told.clone()));
             relay(child.stderr.take(), log::err);
             // Node ends by itself when this pipe closes.
             let pipe = child.stdin.take();
@@ -136,6 +146,8 @@ impl Node {
                 while TcpStream::connect(("127.0.0.1", port)).await.is_err() {
                     tokio::time::sleep(Duration::from_millis(50)).await;
                 }
+                // An older custom-server.js tells nothing.
+                let _ = tokio::time::timeout(Duration::from_secs(2), told.notified()).await;
                 self.0.port.send_replace(port);
                 std::future::pending::<()>().await;
             };
@@ -165,6 +177,19 @@ impl Node {
         }
     }
 
+    /// Before its port opens, Node tells what it found in `.env` files.
+    fn listener(&self, told: Arc<Notify>) -> impl Fn(&str) + Send + 'static {
+        let mark = format!("{} ", self.0.token);
+        move |line| match line.strip_prefix(&mark) {
+            Some(found) => {
+                let found = js::parse(found).unwrap_or(Value::Null);
+                let found = found.as_object().into_iter().flatten();
+                js::set_env_files(found.filter_map(|(k, v)| Some((k.to_string(), v.as_str()?.to_owned()))).collect());
+                told.notify_one();
+            }
+            None => log::out(line),
+        }
+    }
     pub fn is_up(&self) -> bool {
         *self.0.port.borrow() != 0
     }

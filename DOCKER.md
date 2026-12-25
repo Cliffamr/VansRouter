@@ -80,6 +80,16 @@ Add options to the quick-start command:
 -e DEBUG=true
 ```
 
+## Rust gateway
+
+The image runs a Rust gateway in front of the Node server. It answers model requests itself and passes the dashboard and everything else on to Node, which only it can reach. Data, port and settings stay the same. To run Node alone, as earlier images did, add:
+
+```bash
+-e VANSROUTER_GATEWAY=0
+```
+
+Details: `rust/PORTING.md`.
+
 ## Optional Headroom sidecar
 
 Headroom is an optional sidecar service for tool-history safety and advanced request processing.

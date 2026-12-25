@@ -10,7 +10,6 @@ use axum::http::{header, request::Parts, Method};
 use axum::response::Response;
 use futures_util::StreamExt;
 use std::net::SocketAddr;
-use std::path::PathBuf;
 use std::pin::Pin;
 use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 use std::task::{Context, Poll};
@@ -23,14 +22,13 @@ const MAX_BODY: f64 = 8.0 * 1024.0 * 1024.0;
 
 pub struct Server {
     pub node: Node,
-    data_dir: PathBuf,
     app: OnceLock<Arc<App>>,
     /// When to look at the database again, and why it could not be used.
     waiting: Mutex<(Instant, String)>,
 }
 impl Server {
-    pub fn new(node: Node, data_dir: PathBuf) -> Self {
-        Server { node, data_dir, app: OnceLock::new(), waiting: Mutex::new((Instant::now(), String::new())) }
+    pub fn new(node: Node) -> Self {
+        Server { node, app: OnceLock::new(), waiting: Mutex::new((Instant::now(), String::new())) }
     }
     /// Available once Node has created or upgraded the database.
     pub fn app(&self) -> Option<Arc<App>> {
@@ -44,9 +42,11 @@ impl Server {
         if !self.node.is_up() || waiting.0 > Instant::now() {
             return None;
         }
-        match Db::open(&vr_store::database_file(&self.data_dir)) {
+        // Known now: Node has told what its `.env` files say.
+        let data_dir = vr_store::data_dir();
+        match Db::open(&vr_store::database_file(&data_dir)) {
             Ok(db) => {
-                let app = Arc::new(App::new(db, self.data_dir.clone(), self.node.clone()));
+                let app = Arc::new(App::new(db, data_dir, self.node.clone()));
                 let _ = self.app.set(app.clone());
                 Some(app)
             }

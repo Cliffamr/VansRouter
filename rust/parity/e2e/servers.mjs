@@ -41,7 +41,7 @@ export async function start(side, dir, port, mock, extra = {}) {
   const [bin, args] = side === "node" || side === "base"
     ? [process.execPath, [path.join(arg("node"), "custom-server.js")]]
     : [arg("gateway"), []];
-  const child = spawn(bin, args, { env: { ...env(dir, port, mock), VANSROUTER_NODE_SERVER: path.join(arg("node"), "custom-server.js"), ...extra }, stdio: ["ignore", "pipe", "pipe"] });
+  const child = spawn(bin, args, { env: { ...env(dir, port, mock), VANSROUTER_NODE_SERVER: path.join(arg("node"), "custom-server.js"), VANSROUTER_GATEWAY: "0", ...extra }, stdio: ["ignore", "pipe", "pipe"] });
   process.on("exit", () => child.kill("SIGKILL"));
   const log = [];
   for (const from of ["stdout", "stderr"]) {
@@ -56,6 +56,7 @@ export async function start(side, dir, port, mock, extra = {}) {
   }
   await wait(20);
   if (child.exitCode !== null) throw new Error(`something else listens on port ${port}`);
-  return { log, dir, port, pid: child.pid, ended, stop: async () => { child.kill("SIGTERM"); await Promise.race([ended, wait(12000).then(() => child.kill("SIGKILL"))]); } };
+  const reading = (on) => { for (const from of ["stdout", "stderr"]) child[from][on ? "resume" : "pause"](); };
+  return { log, dir, port, pid: child.pid, ended, reading, stop: async () => { child.kill("SIGTERM"); await Promise.race([ended, wait(12000).then(() => child.kill("SIGKILL"))]); } };
 }
 

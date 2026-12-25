@@ -157,6 +157,39 @@ const third = child(rust.pid);
 await wait(300);
 process.kill(rust.pid, "SIGKILL");
 check("Node does not outlive the gateway", await until(() => !alive(third), 8000));
+
+// ── settings only an .env file has ──────────────────────────────────────────
+const [app, hidden] = [path.join(work, "app"), path.join(work, "named-by-env-file")];
+for (const d of [app, hidden]) fs.rmSync(d, { recursive: true, force: true });
+fs.mkdirSync(app, { recursive: true });
+for (const f of fs.readdirSync(arg("node"))) {
+  if (/\.(c?js|json)$/.test(f)) fs.copyFileSync(path.join(arg("node"), f), path.join(app, f));
+  else fs.symlinkSync(path.resolve(arg("node"), f), path.join(app, f));
+}
+fs.writeFileSync(path.join(app, ".env"), `# made up\nWHERE=${work}\nDATA_DIR="$WHERE/named-by-env-file"\nJWT_SECRET=not-for-the-log\n`);
+const home = path.join(work, "home");
+fs.mkdirSync(home, { recursive: true });
+rust = await start("rust", hidden, 23910, mock, { ...OWN, HOME: home, DATA_DIR: undefined, VANSROUTER_NODE_SERVER: path.join(app, "custom-server.js") });
+const db2 = provider(hidden);
+switchTo(db2, "ok");
+mock.reset();
+r = await call(23910, chat(false));
+const by = mock.calls().find((c) => c.method === "POST")?.headers["user-agent"];
+check("both use the data folder an .env file names", r.status === 200 && /^VansRouter\//.test(by), { r, by });
+check("and nothing of the file is printed", !rust.log.some((l) => /not-for-the-log|WHERE/.test(l.line)), rust.log.filter((l) => /not-for-the-log|WHERE/.test(l.line)));
+await rust.stop();
+db2.close();
+
+// ── a log nobody reads ──────────────────────────────────────────────────────
+rust = await start("rust", dir, 23910, mock, OWN);
+rust.reading(false);
+const many = [];
+for (let i = 0; i < 60; i++) many.push(...await Promise.race([Promise.all(Array.from({ length: 5 }, () => call(23910, chat(false)))), wait(5000).then(() => [{ status: "no answer" }])]));
+check("a log nobody reads does not stop it", many.length === 300 && many.every((a) => a.status === 200), many.find((a) => a.status !== 200));
+rust.reading(true);
+check("and it goes on when somebody does", await until(async () => { await call(23910, chat(false)); return rust.log.length > 1000; }), rust.log.length);
+await rust.stop();
+
 const rows = db.prepare("SELECT COUNT(*) AS n FROM usageHistory").get().n;
 check("every finished request was counted", rows >= 6, rows);
 db.close();

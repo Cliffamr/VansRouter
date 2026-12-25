@@ -13,6 +13,10 @@ use vr_gateway::node::{Launch, Node};
 use vr_gateway::server::{answer, Server};
 use vr_gateway::log;
 
+#[cfg(target_env = "musl")]
+#[global_allocator]
+static ALLOCATOR: mimalloc::MiMalloc = mimalloc::MiMalloc;
+
 fn port() -> u16 {
     let args: Vec<String> = std::env::args().collect();
     let given = args.iter().position(|a| a == "--port").and_then(|i| args.get(i + 1).cloned());
@@ -48,9 +52,9 @@ async fn run() -> i32 {
     };
     log::out(&format!("[Gateway] VansRouter {} listening on http://{host}:{port}", env!("CARGO_PKG_VERSION")));
 
-    let (node, data_dir) = (Node::default(), vr_store::data_dir());
-    launch.data_dir = js::env("DATA_DIR").filter(|d| !d.is_empty()).map(|_| data_dir.clone());
-    let server = Arc::new(Server::new(node.clone(), data_dir));
+    launch.data_dir = js::env("DATA_DIR").filter(|d| !d.is_empty()).map(|_| vr_store::data_dir());
+    let node = Node::default();
+    let server = Arc::new(Server::new(node.clone()));
     let quit = CancellationToken::new();
     tokio::spawn({
         let quit = quit.clone();
@@ -73,7 +77,17 @@ async fn run() -> i32 {
 }
 
 fn main() {
-    std::panic::set_hook(Box::new(|info| log::err(&format!("[Gateway] {info}"))));
-    let runtime = tokio::runtime::Builder::new_multi_thread().enable_all().build().expect("an async runtime");
-    std::process::exit(runtime.block_on(run()));
+    if std::env::args().nth(1).as_deref() == Some("--version") {
+        println!("vansrouter {}", env!("CARGO_PKG_VERSION"));
+        return;
+    }
+    std::panic::set_hook(Box::new(|info| {
+        log::err(&format!("[Gateway] {info}"));
+        log::finish();
+    }));
+    // More helper threads would only wait for the same database lock.
+    let runtime = tokio::runtime::Builder::new_multi_thread().max_blocking_threads(16).enable_all().build().expect("an async runtime");
+    let code = runtime.block_on(run());
+    log::finish();
+    std::process::exit(code);
 }

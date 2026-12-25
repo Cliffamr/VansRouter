@@ -2,6 +2,7 @@
 name = "vr-gateway"
 version.workspace = true
 edition.workspace = true
+rust-version.workspace = true
 license.workspace = true
 publish.workspace = true
 
@@ -26,6 +27,11 @@ futures-util.workspace = true
 bytes.workspace = true
 url.workspace = true
 hyper-util.workspace = true
+
+# musl's own allocator is several times slower with many threads. Huge pages would
+# take several times the memory.
+[target.'cfg(target_env = "musl")'.dependencies]
+mimalloc = { version = "0.1", default-features = false, features = ["no_thp"] }
 
 [dev-dependencies]
 serde_json.workspace = true

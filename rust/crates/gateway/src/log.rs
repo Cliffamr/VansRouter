@@ -3,6 +3,8 @@
 
 use std::collections::VecDeque;
 use std::io::Write;
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::mpsc::{sync_channel, SyncSender};
 use std::sync::{Arc, LazyLock, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 use tokio::sync::broadcast;
@@ -74,15 +76,76 @@ pub fn follow() -> (Vec<String>, broadcast::Receiver<Event>) {
     (b.lines.iter().cloned().collect(), EVENTS.subscribe())
 }
 
+// ── terminal ────────────────────────────────────────────────────────────────
+
+/// Lines kept for a terminal or pipe that is not read. More are dropped.
+const MAX_WAITING: usize = 20_000;
+
+enum Job {
+    Out(String),
+    Err(String),
+    Flush(SyncSender<()>),
+}
+static DROPPED: AtomicUsize = AtomicUsize::new(0);
+/// Prints on a thread of its own: a reader that stops must not stop the gateway.
+static PRINTER: LazyLock<SyncSender<Job>> = LazyLock::new(|| {
+    let (send, jobs) = sync_channel(MAX_WAITING);
+    std::thread::spawn(move || {
+        while let Ok(job) = jobs.recv() {
+            let (mut text, mut to_err) = (String::new(), false);
+            for job in std::iter::once(job).chain(jobs.try_iter().take(500)) {
+                let (line, err) = match job {
+                    Job::Out(line) => (line, false),
+                    Job::Err(line) => (line, true),
+                    Job::Flush(done) => {
+                        print(&mut text, to_err);
+                        let _ = done.send(());
+                        continue;
+                    }
+                };
+                if err != to_err {
+                    print(&mut text, to_err);
+                    to_err = err;
+                }
+                text.extend([line.as_str(), "\n"]);
+            }
+            print(&mut text, to_err);
+            let n = DROPPED.swap(0, Ordering::Relaxed);
+            if n > 0 {
+                print(&mut format!("[Gateway] {n} lines were not printed, nobody read them\n"), true);
+            }
+        }
+    });
+    send
+});
+fn print(text: &mut String, to_err: bool) {
+    let _ = if to_err { std::io::stderr().write_all(text.as_bytes()) } else { std::io::stdout().write_all(text.as_bytes()) };
+    text.clear();
+}
+fn queue(job: Job) -> bool {
+    PRINTER.try_send(job).is_ok()
+}
+
 /// `console.log`
 pub fn out(line: &str) {
     remember(line);
-    let _ = writeln!(std::io::stdout().lock(), "{}", js::to_utf8(line));
+    if !queue(Job::Out(js::to_utf8(line).into())) {
+        DROPPED.fetch_add(1, Ordering::Relaxed);
+    }
 }
 /// `console.warn` / `console.error`
 pub fn err(line: &str) {
     remember(line);
-    let _ = writeln!(std::io::stderr().lock(), "{}", js::to_utf8(line));
+    if !queue(Job::Err(js::to_utf8(line).into())) {
+        DROPPED.fetch_add(1, Ordering::Relaxed);
+    }
+}
+/// Waits a moment for what is still to be printed.
+pub fn finish() {
+    let (done, wait) = sync_channel(1);
+    if queue(Job::Flush(done)) {
+        let _ = wait.recv_timeout(Duration::from_millis(500));
+    }
 }
 
 // ── levels ──────────────────────────────────────────────────────────────────

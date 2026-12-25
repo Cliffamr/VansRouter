@@ -7,7 +7,8 @@
 
 pub use serde_json::{json, Map, Number, Value};
 use std::io;
-use std::sync::LazyLock;
+use std::collections::HashMap;
+use std::sync::{LazyLock, OnceLock};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 pub type Obj = Map<String, Value>;
@@ -857,9 +858,14 @@ pub fn base36(mut v: u64) -> String {
     out.reverse();
     String::from_utf8(out).unwrap()
 }
+/// Settings of `.env` files. Only Node reads those; it tells the gateway.
+static ENV_FILES: OnceLock<HashMap<String, String>> = OnceLock::new();
+pub fn set_env_files(found: HashMap<String, String>) {
+    let _ = ENV_FILES.set(found);
+}
 /// `process.env.NAME`
 pub fn env(name: &str) -> Option<String> {
-    std::env::var(name).ok()
+    std::env::var(name).ok().or_else(|| ENV_FILES.get()?.get(name).cloned())
 }
 
 pub fn sha256_hex(data: impl AsRef<[u8]>) -> String {

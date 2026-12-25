@@ -229,10 +229,70 @@ http.createServer = (...args) => {
   return server;
 };
 
-if (require.main === module) {
+// Next reads .env files beside the build. The gateway needs these settings too,
+// above all DATA_DIR, and gets them before the port opens.
+function reportEnvFiles() {
+  let found = {};
+  try {
+    const { createRequire } = require("module");
+    const next = createRequire(path.join(process.cwd(), "server.js")).resolve("next");
+    found = createRequire(next)("@next/env").loadEnvConfig(process.cwd(), false).parsedEnv || {};
+  } catch (error) {
+    console.error(`[Server] .env files could not be read for the gateway: ${error.message}`);
+  }
+  process.stdout.write(`${FRONT_TOKEN} ${JSON.stringify(found)}\n`);
+}
+
+// The Rust gateway, once it has been built, takes over the port and runs this
+// file again behind it. VANSROUTER_GATEWAY=0 keeps Node alone; a path names a
+// program in another place.
+function findGateway() {
+  const choice = process.env.VANSROUTER_GATEWAY || "";
+  if (FRONT_TOKEN || choice === "0") return null;
+  const name = process.platform === "win32" ? "vansrouter.exe" : "vansrouter";
+  const root = path.basename(__dirname) === "standalone" ? path.join(__dirname, "..", "..") : __dirname;
+  const places = [choice, path.join(__dirname, name), path.join(root, "rust", "target", "release", name)];
+  const program = places.find((p) => p && fs.statSync(p, { throwIfNoEntry: false })?.isFile());
+  if (!program) return null;
+  try {
+    // One built for another system does not run here.
+    require("child_process").execFileSync(program, ["--version"], { timeout: 5000, stdio: "ignore" });
+    return program;
+  } catch (error) {
+    console.error(`[Server] ${program} does not run here, Node answers alone: ${error.message}`);
+    return null;
+  }
+}
+
+function startGateway(program) {
+  const isCheckout = fs.existsSync(path.join(__dirname, "next.config.mjs"));
+  const env = {
+    ...process.env,
+    PORT: process.env.PORT || (isCheckout ? "3003" : "3000"), // as server.js would choose
+    VANSROUTER_NODE: process.execPath,
+    VANSROUTER_NODE_ARGS: JSON.stringify(process.execArgv),
+    VANSROUTER_NODE_SERVER: __filename,
+  };
+  if (process.platform !== "win32" && typeof process.execve === "function") {
+    process.execve(program, [program], env);
+  }
+  const child = require("child_process").spawn(program, [], { env, stdio: "inherit" });
+  for (const signal of ["SIGINT", "SIGTERM"]) process.on(signal, () => child.kill(signal));
+  child.on("error", (error) => {
+    console.error(`[Server] The gateway could not be started: ${error.message}`);
+    process.exit(1);
+  });
+  child.on("exit", (code, signal) => process.exit(code ?? (signal ? 1 : 0)));
+}
+
+const gateway = require.main === module ? findGateway() : null;
+if (gateway) {
+  startGateway(gateway);
+} else if (require.main === module) {
   const standalone = path.join(__dirname, "server.js");
   if (fs.existsSync(standalone)) {
     require(standalone);
+    if (FRONT_TOKEN) reportEnvFiles();
   } else {
     // Source checkouts may not have a standalone build beside custom-server.js.
     const nextBin = require.resolve("next/dist/bin/next");

@@ -32,22 +32,36 @@ processes use the same SQLite database.
 
 ## How it runs
 
-`vansrouter` (crate `gateway`) listens on the main port and starts Node behind
-it on a free loopback port. Node keeps migrating the database; the gateway
-answers by itself once Node is up and the schema version is the one it knows,
-and passes everything on until then.
+```bash
+npm run build:gateway   # needs Rust 1.89 or later and a C compiler
+npm run build
+npm start               # as before
+```
+
+Every way to start VansRouter (npm, PM2, Bun, Docker) runs `custom-server.js`.
+When the gateway has been built, that file hands over to it: the gateway takes
+the process and the main port and starts the same file again behind it, on a free
+loopback port. Without the program, or with `VANSROUTER_GATEWAY=0`, Node answers
+alone as it always did. The Docker image contains the gateway; the npm package
+`vansrouter` (`cli/`) does not, it is one package for every platform.
+
+Node keeps migrating the database; the gateway answers by itself once Node is up
+and the schema version is the one it knows, and passes everything on until then.
 
 | Variable | Meaning |
 | --- | --- |
-| `PORT`, `--port`, `HOSTNAME` | as for Node: 20128 on all addresses |
-| `VANSROUTER_NODE_SERVER` | path of `custom-server.js`; else looked for next to the program and in the current folder |
-| `VANSROUTER_NODE` | the Node program, `node` by default |
+| `VANSROUTER_GATEWAY` | `0`: Node alone; a path: this program. Else `vansrouter` beside `custom-server.js`, then `rust/target/release/vansrouter` |
+| `PORT`, `--port`, `HOSTNAME` | as for Node |
+| `VANSROUTER_NODE_SERVER`, `VANSROUTER_NODE`, `VANSROUTER_NODE_ARGS` | what the gateway starts behind it; set by `custom-server.js`. Without them: the `custom-server.js` next to the program or in the current folder, with `node` |
 
 The gateway sets `VANSROUTER_FRONT_TOKEN` and `VANSROUTER_SHARED_DB=1` for its
-Node process. The token lets Node trust the client address the gateway reports;
+Node process. The token lets Node trust the client address the gateway reports,
+and marks the line in which Node tells the gateway what the `.env` files hold;
 the other makes Node take the write lock at the start of a transaction, which two
 processes on one database need. Without them nothing changes in Node.
 
+- What both print goes to one log. A terminal or pipe that nobody reads holds up
+  neither of them.
 - If Node crashes it is started again after 1 s (up to 30 s if it keeps
   crashing); chats go on meanwhile. If it ends with code 0 (shutdown or update
   from the dashboard), the gateway ends too.

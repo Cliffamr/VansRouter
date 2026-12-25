@@ -239,7 +239,8 @@ pub fn data_dir() -> PathBuf {
     let throwaway = norm.contains("smoke")
         || norm.starts_with("/tmp/9router-data-")
         || (cfg!(target_os = "macos") && norm.contains("/var/folders/"));
-    let production = js::env("NODE_ENV").as_deref() == Some("production") || js::env("pm_id").is_some();
+    // A build of the app always runs as production.
+    let production = js::env("NODE_ENV").is_none_or(|v| v == "production") || js::env("pm_id").is_some();
     if throwaway && js::env("DATA_DIR_ALLOW_TEMP").as_deref() != Some("1") && production {
         return default();
     }

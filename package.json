@@ -17,6 +17,7 @@
     "test:server": "node --test tests/unit/custom-server-h2c.test.cjs",
     "test:watch": "npx vitest -c tests/vitest.config.js",
     "build": "node scripts/build.js",
+    "build:gateway": "cargo build --release --locked --manifest-path rust/Cargo.toml --bin vansrouter",
     "start": "node custom-server.js --port 20128",
     "preflight:upgrade": "node scripts/preflight-upgrade.cjs",
     "dev:bun": "bun --bun next dev --webpack --port 20127",

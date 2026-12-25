@@ -2,6 +2,7 @@
 name = "vr-core"
 version.workspace = true
 edition.workspace = true
+rust-version.workspace = true
 license.workspace = true
 publish.workspace = true
 description = "JS-compatible value helpers, provider/model tables and shared config"

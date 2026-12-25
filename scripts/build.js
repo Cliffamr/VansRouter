@@ -193,6 +193,15 @@ fixStandaloneSymlinks(path.resolve(standaloneDir));
 fs.copyFileSync(path.join(appDir, "custom-server.js"), path.join(standaloneDir, "custom-server.js"));
 fs.copyFileSync(path.join(appDir, "runtime-secrets.cjs"), path.join(standaloneDir, "runtime-secrets.cjs"));
 
+// The Rust gateway, when `build:gateway` has been run: custom-server.js hands over
+// to it. Not for the npm package (cli/), which is one build for every platform.
+const gatewayName = process.platform === "win32" ? "vansrouter.exe" : "vansrouter";
+const gateway = path.join(appDir, "rust", "target", "release", gatewayName);
+if (process.env.NEXT_TRACING_ROOT_MODE !== "workspace" && fs.existsSync(gateway)) {
+  fs.copyFileSync(gateway, path.join(standaloneDir, gatewayName));
+  console.log(`▶ copied the Rust gateway into ${distDir}/standalone`);
+}
+
 // ─── Fix standalone instrumentation import ───────────────────────────────────
 // kimchiQuotaReactivation.js uses `import(/* webpackIgnore: true */ "../../lib/localDb.js")`
 // which webpack rewrites relative to the output chunk (.next/server/chunks/).

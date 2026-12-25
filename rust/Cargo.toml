@@ -5,6 +5,7 @@ members = ["crates/core", "crates/translate", "crates/engine", "crates/store", "
 [workspace.package]
 version = "0.92.9"
 edition = "2024"
+rust-version = "1.89"
 license = "MIT"
 publish = false
 
