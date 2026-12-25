@@ -4,6 +4,11 @@ import { PRAGMA_SQL } from "../schema.js";
 // Periodic checkpoint to keep WAL file small (avoid huge -wal/-shm growth)
 const CHECKPOINT_INTERVAL_MS = 60 * 1000;
 
+// The Rust gateway (rust/) writes to the same file. A transaction that reads
+// first and writes later could then fail on a stale snapshot, so take the
+// write lock up front.
+const SHARED = process.env.VANSROUTER_SHARED_DB === "1";
+
 export function createBetterSqliteAdapter(filePath) {
   const db = new Database(filePath);
   db.exec(PRAGMA_SQL);
@@ -52,7 +57,10 @@ export function createBetterSqliteAdapter(filePath) {
     get(sql, params = []) { return prepare(sql).get(...params); },
     all(sql, params = []) { return prepare(sql).all(...params); },
     exec(sql) { return db.exec(sql); },
-    transaction(fn) { return db.transaction(fn)(); },
+    transaction(fn) {
+      const tx = db.transaction(fn);
+      return SHARED ? tx.immediate() : tx();
+    },
     checkpoint() { try { db.pragma("wal_checkpoint(TRUNCATE)"); } catch {} },
     close() {
       clearInterval(checkpointTimer);

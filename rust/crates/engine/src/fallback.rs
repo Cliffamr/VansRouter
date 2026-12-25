@@ -387,16 +387,17 @@ impl Breakers {
         let of = map.iter_mut().filter(|(k, _)| k.as_str() == provider || k.starts_with(&prefix));
         of.filter_map(|(_, b)| if b.can_execute() { None } else { Some(b.retry_after_ms()).filter(|r| *r > 0) }).min().unwrap_or(0)
     }
-    /// `recordProviderFailure(…)`: true when this failure opened the breaker.
-    pub fn record_failure(&self, provider: &str, status: u16, text: &str, connection: &str, proxy: &str) -> bool {
+    /// `recordProviderFailure(…)`: the number of failures when this one opened
+    /// the breaker.
+    pub fn record_failure(&self, provider: &str, status: u16, text: &str, connection: &str, proxy: &str) -> Option<u32> {
         if provider.is_empty() {
-            return false;
+            return None;
         }
         if !connection.is_empty() {
             let (mut seen, now) = (self.seen.lock().unwrap(), now_ms());
             let key = format!("{provider}:{proxy}:{connection}");
             if seen.get(&key).is_some_and(|t| now - t < 5000) {
-                return false;
+                return None;
             }
             if seen.len() >= 10_000 {
                 seen.retain(|_, t| now - *t < 5000);
@@ -404,20 +405,24 @@ impl Breakers {
             seen.insert(key, now);
         }
         if !matches!(status, 408 | 500 | 502 | 503 | 504 | 520 | 524) || check(status as f64, &text.into(), 0.0, "").content_filter == Some(true) {
-            return false;
+            return None;
         }
         let (threshold, window, reset) = resilience_profile(provider);
         let mut map = self.map.lock().unwrap();
         let b = map.entry(format!("{provider}:{proxy}")).or_insert_with(|| Breaker::new(threshold, window, reset));
         if !b.can_execute() {
-            return false;
+            return None;
         }
         b.on_failure();
-        !b.can_execute()
+        (!b.can_execute()).then_some(b.failures)
     }
     /// `clearProviderFailure(provider, proxyHash)`
     pub fn clear(&self, provider: &str, proxy: &str) {
-        if let Some(b) = self.map.lock().unwrap().get_mut(&format!("{provider}:{proxy}")) {
+        self.reset(&format!("{provider}:{proxy}"));
+    }
+    /// `resetCircuitBreaker(name)`
+    pub fn reset(&self, name: &str) {
+        if let Some(b) = self.map.lock().unwrap().get_mut(name) {
             b.reset();
         }
     }

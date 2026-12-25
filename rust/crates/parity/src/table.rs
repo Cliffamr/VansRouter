@@ -324,17 +324,20 @@ pub static TABLE: &[(&str, Call)] = &[
         let stream = a.opt(4).cloned();
         let mut credentials = a.v(5).clone();
         let strip = strs(a.v(8));
-        let body = a.v(3).clone();
+        let mut body = a.v(3).clone();
         let mut r = vr_translate::Request {
             source: &source, target: &target, model: model.s(), stream: stream.as_ref().is_none_or(|s| s.t()),
             credentials: &mut credentials, provider: &provider, strip: &strip, connection: a.s(9),
         };
-        let mut out = vr_translate::translate_request(&mut r, body);
-        // The input body is consumed; only the result matters.
-        for i in [3, 5] {
-            if a.0.len() > i {
-                a.0[i] = json!({ "$skip": 1 });
-            }
+        let mut out = vr_translate::translate_request(&mut r, &mut body);
+        // Between equal formats the result is the input itself.
+        if body.has("_toolNameMap") {
+            // Kept there the way it is written to JSON.
+            body.set("_toolNameMap", out.g("_toolNameMap").clone());
+        }
+        a.0[3] = if body.is_null() { out.clone() } else { body };
+        if a.0.len() > 5 {
+            a.0[5] = json!({ "$skip": 1 });
         }
         if let Some(s) = stream.filter(|s| !s.is_boolean() && out.has("stream")) {
             out.set("stream", s);

@@ -22,10 +22,49 @@ processes use the same SQLite database.
 | Tables and lookups | `open-sse/providers`, `config`, `services/model.js` | done |
 | Translator: OpenAI, Responses, Claude, Gemini, Vertex, Ollama, CommandCode | `open-sse/translator` | done |
 | Token savers: RTK, Headroom, Caveman, Ponytail, custom prompts | `open-sse/rtk` | done |
-| Chat pipeline, streaming, fallback, combos | `open-sse/handlers`, `services`, `src/sse` | in progress |
-| Database, API keys, usage | `src/lib/db` | in progress |
-| Server, proxy to Node, live usage, console log | `src/app/api`, `custom-server.js` | in progress |
-| Dashboard pages | `src/app` | stays React, served as is |
+| Chat pipeline, streaming, fallback, combos | `open-sse/handlers`, `services`, `src/sse` | done for API-key providers |
+| Database, API keys, usage | `src/lib/db` | done |
+| `/v1/chat/completions`, `/v1/messages`, `/v1/responses`, `/codex/*`, `/v1/models` | `src/app/api/v1` | done |
+| Server, proxy to Node, live usage, console log, circuit breakers | `src/app/api`, `custom-server.js` | done |
+| Other `/v1` endpoints (embeddings, images, audio, search, ...) | `src/app/api/v1` | on Node |
+| Dashboard API | `src/app/api` | on Node |
+| Dashboard pages | `src/app` | stays React, served by Node |
+
+## How it runs
+
+`vansrouter` (crate `gateway`) listens on the main port and starts Node behind
+it on a free loopback port. Node keeps migrating the database; the gateway
+answers by itself once Node is up and the schema version is the one it knows,
+and passes everything on until then.
+
+| Variable | Meaning |
+| --- | --- |
+| `PORT`, `--port`, `HOSTNAME` | as for Node: 20128 on all addresses |
+| `VANSROUTER_NODE_SERVER` | path of `custom-server.js`; else looked for next to the program and in the current folder |
+| `VANSROUTER_NODE` | the Node program, `node` by default |
+
+The gateway sets `VANSROUTER_FRONT_TOKEN` and `VANSROUTER_SHARED_DB=1` for its
+Node process. The token lets Node trust the client address the gateway reports;
+the other makes Node take the write lock at the start of a transaction, which two
+processes on one database need. Without them nothing changes in Node.
+
+- If Node crashes it is started again after 1 s (up to 30 s if it keeps
+  crashing); chats go on meanwhile. If it ends with code 0 (shutdown or update
+  from the dashboard), the gateway ends too.
+- SIGTERM or SIGINT ends Node first, then writes what is left and ends.
+
+### What goes to Node
+
+- providers that stay on Node (below), OAuth connections with a refresh token,
+  and providers whose own protocol is not ported: `IN_NODE` in
+  `crates/gateway/src/executor.rs`;
+- combo members of such providers, one by one; whole combos when they are
+  "smart", nested more than six deep, or have no member served here;
+- everything when no native SQLite driver works and Node falls back to `sql.js`,
+  which keeps the database in its memory;
+- everything while request logging to files or pxpipe is on;
+- requests the access check refuses, so that the refusal is always Node's own;
+- `/responses` without `/v1`, `/v1/api/chat`, `/v1beta/*`, `OPTIONS` and `HEAD`.
 
 ### Providers that stay on Node
 
@@ -35,15 +74,70 @@ free, Freebuff, MiMo free, AgentRouter, CodeBuddy. It is not ported; requests
 for them always go to the Node server. The list is `NODE_ONLY` in
 `scripts/export-data.mjs`.
 
+## Differences on purpose
+
+Towards clients:
+
+- An event stream that answers a non-streamed request and is cut in the middle
+  becomes a 502 and the next account is tried. In Node the route crashes: an
+  empty 500, or "Invalid JSON body" for Responses clients.
+- When a stream ends before its start, or its client leaves, the "running"
+  counter goes down at once. Node leaves that to a timer of a minute.
+- An offer to switch to HTTP/2 without TLS is answered over HTTP/1.1.
+- Dashboard answers that hold data of both processes (live usage, console log,
+  circuit breakers) are not compressed.
+- Input that no client sends, such as `messages: "x"`, can give another error
+  text.
+
+Towards providers:
+
+- The gateway introduces itself as `VansRouter/<version>` where Node sent `node`,
+  and leaves out `accept-language`, `sec-fetch-mode`, `pragma` and
+  `cache-control`, which Node's `fetch` adds. Zed gets `content-type` once.
+- Each try of a request starts from what the client sent. In the JS version
+  changes made for one account could show up in the next try.
+- A 401 or 403 from an API key is not followed by three seconds of attempts to
+  refresh a token that does not exist.
+- When the outbound proxy setting is switched off, the gateway goes back to the
+  proxy variables of its own environment.
+- The model list of an Anthropic-compatible provider whose base URL ends in
+  `/messages` is asked for at the right address, and redirects of such lists are
+  followed on the same host only.
+
+In the log:
+
+- A combo member served by Node, or unknown, prints its own `📥` line.
+- Messages of several lines are kept as separate lines.
+- All certificates nobody vouches for are reported under one name.
+- Lines of the development log (`dbg`) are not printed.
+
 ## Checking a port against the JS
 
+Three programs run both versions and compare everything they can see. The first
+two need only the source, the third a production build (`npm run build`).
+
 ```bash
-# record the calls the JS test suite makes (once)
-REC_OUT=/tmp/rec npx vitest run --config rust/parity/record.vitest.config.mjs
-# run them, plus random variations, through both and compare every byte
-cd rust && cargo build --release -p vr-parity && ./parity/check.sh /tmp/rec "" 4
+cd rust && cargo build --release
+
+# 1. functions: record the calls the JS tests make (once), then replay them and
+#    random variations of them
+REC_OUT=/tmp/rec npx vitest run --config rust/parity/record.vitest.config.mjs   # from the repository root
+./parity/check.sh /tmp/rec "" 4
+
+# 2. database: the same random operations on two copies
+./parity/scenario.sh 800 1 2 3
+
+# 3. whole requests: about 2,800 against a made-up provider, first to Node, then to
+#    the gateway; compares answers, provider calls, accounts, usage, records, log
+./parity/e2e.sh ../.next/standalone "" 24
+#    starting, stopping, crashes, clients that leave, dashboard answers
+node parity/e2e/life.mjs --node ../.next/standalone --gateway target/release/vansrouter --work /tmp/life
 ```
 
 `parity/golden.mjs` runs the JS side under a fixed clock and fixed randomness,
 `crates/parity` replays the calls in Rust. Known remaining differences come from
-impossible input only, such as `messages: "x"`.
+impossible input only. `parity/e2e/compare.mjs` lists the differences of an
+earlier run and holds the ones that are expected, with their reasons. The runs
+have no network, so nothing reaches a real provider.
+`E2E_LOG=DEBUG` compares the detailed log as well; `FULL=1` adds the slow
+combinations of provider error and format that differ only in their waiting.

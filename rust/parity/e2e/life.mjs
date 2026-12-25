@@ -1,0 +1,165 @@
+// What cannot be compared case by case: starting, stopping, crashes, clients
+// that leave, and dashboard answers put together from both programs.
+//   node life.mjs --node <.next/standalone> --gateway <vansrouter> --work <dir>
+import { execFile } from "node:child_process";
+import fs from "node:fs";
+import http from "node:http";
+import path from "node:path";
+import { DatabaseSync } from "node:sqlite";
+import { promisify } from "node:util";
+import { HOSTS } from "./cases.mjs";
+import { startMock } from "./mock.mjs";
+import { api, arg, call, start, wait } from "./servers.mjs";
+
+const work = path.resolve(arg("work", "/tmp/e2e-life"));
+fs.rmSync(work, { recursive: true, force: true });
+fs.mkdirSync(work, { recursive: true });
+const mock = await startMock({ hosts: HOSTS, dir: path.join(work, "cert") });
+let failed = 0;
+const check = (name, ok, seen) => { failed += ok ? 0 : 1; console.log(`${ok ? "ok  " : "FAIL"} ${name}${ok ? "" : `: ${JSON.stringify(seen)?.slice(0, 600)}`}`); };
+const until = async (what, limit = 5000) => { for (const end = Date.now() + limit; Date.now() < end; await wait(20)) { const v = await what(); if (v) return v; } return null; };
+const alive = (pid) => { try { process.kill(pid, 0); return !/^State:\s+Z/m.test(fs.readFileSync(`/proc/${pid}/status`, "utf8")); } catch { return false; } };
+const child = (pid) => Number(fs.readFileSync(`/proc/${pid}/task/${pid}/children`, "utf8").trim().split(" ")[0]);
+const ID = "openai-compatible-chat-00000000-0000-4000-8000-00000000000a";
+
+/** Events of a stream as they come. */
+function listen(port, p) {
+  const events = [];
+  const req = http.get({ host: "127.0.0.1", port, path: p, agent: false }, (res) => {
+    let rest = "";
+    res.setEncoding("utf8").on("data", (d) => {
+      const parts = (rest + d).split("\n\n");
+      rest = parts.pop();
+      events.push(...parts.filter((e) => e.startsWith("data: ")).map((e) => JSON.parse(e.slice(6))));
+    }).on("error", () => {});
+  }).on("error", () => {});
+  return { events, close: () => req.destroy() };
+}
+function provider(dir) {
+  const db = new DatabaseSync(path.join(dir, "db/data.sqlite"));
+  db.exec("PRAGMA busy_timeout=5000");
+  const now = new Date().toISOString();
+  db.prepare("INSERT INTO providerNodes VALUES (?,?,?,?,?,?)").run(ID, "openai-compatible", "Uji", JSON.stringify({ prefix: "uji", apiType: "chat", baseUrl: `http://127.0.0.1:${mock.port}/v1` }), now, now);
+  for (const [n, key] of ["ok", "slow", "hang"].entries()) {
+    const data = { apiKey: `sk-${key}`, testStatus: "active", providerSpecificData: { prefix: "uji", apiType: "chat", baseUrl: `http://127.0.0.1:${mock.port}/v1`, nodeName: "Uji" } };
+    db.prepare("INSERT INTO providerConnections (id,provider,authType,name,email,priority,isActive,data,createdAt,updatedAt) VALUES (?,?,?,?,?,?,?,?,?,?)").run(`conn-${key}`, ID, "apikey", key, null, n + 1, key === "ok" ? 1 : 0, JSON.stringify(data), now, now);
+  }
+  return db;
+}
+const switchTo = (db, key) => { for (const k of ["ok", "slow", "hang"]) db.prepare("UPDATE providerConnections SET isActive=? WHERE id=?").run(k === key ? 1 : 0, `conn-${k}`); };
+const chat = (stream, more = {}) => ({ method: "POST", path: "/v1/chat/completions", headers: {}, body: { model: "uji/m-1", stream, messages: [{ role: "user", content: "halo" }] }, ...more });
+
+// ── first start ─────────────────────────────────────────────────────────────
+const [nodeDir, dir] = [path.join(work, "node"), path.join(work, "rust")];
+const OWN = { INITIAL_PASSWORD: "Rahasia-uji-2026!" };
+const node = await start("node", nodeDir, 23900, mock, OWN);
+let rust = await start("rust", dir, 23910, mock, OWN);
+for (const p of ["/", "/login", "/dashboard", "/dashboard/providers", "/api/health", "/favicon.svg", "/nothing-here", "/v1/nothing", "/api/settings"]) {
+  const [a, b] = [await call(23900, { method: "GET", path: p, headers: {} }), await call(23910, { method: "GET", path: p, headers: {} })];
+  check(`GET ${p} as from Node (${a.status})`, a.status === b.status && a.headers["content-type"] === b.headers["content-type"] && a.headers.location?.replace("23900", "") === b.headers.location?.replace("23910", ""), [a.status, b.status, a.headers, b.headers]);
+}
+for (const method of ["HEAD", "OPTIONS"]) {
+  const [a, b] = [await call(23900, { method, path: "/v1/models", headers: {} }), await call(23910, { method, path: "/v1/models", headers: {} })];
+  check(`${method} /v1/models as from Node (${a.status})`, a.status === b.status && a.headers["access-control-allow-origin"] === b.headers["access-control-allow-origin"], [a.status, b.status]);
+}
+const chunks = path.join(arg("node"), ".next/static/chunks");
+const asset = `/_next/static/chunks/${fs.readdirSync(chunks).find((f) => f.endsWith(".js"))}`;
+const [a1, b1] = [await call(23900, { method: "GET", path: asset, headers: {} }), await call(23910, { method: "GET", path: asset, headers: {} })];
+check("a script of the dashboard is the same", asset && a1.status === 200 && a1.body === b1.body, [asset, a1.status, b1.status]);
+const far = { "x-forwarded-for": "8.8.8.8" };
+check("a stranger does not see usage", (await call(23910, { method: "GET", path: "/api/usage/stats", headers: far })).status === 401);
+check("a stranger does not see the console", (await call(23910, { method: "GET", path: "/api/translator/console-logs/stream", headers: far })).status === 401);
+const forged = await call(23910, { method: "GET", path: "/api/usage/stats", headers: { ...far, "x-9r-real-ip": "127.0.0.1", "x-9r-front-token": "x" } });
+check("nor with forged headers", forged.status === 401, forged.status);
+await node.stop();
+const login = (password, headers = {}) => call(23910, { method: "POST", path: "/api/auth/login", headers, body: { password } });
+let tries = 0;
+while (tries < 12 && (await login("salah", far)).status !== 429) tries += 1;
+check("guessing passwords is stopped", tries < 12, tries);
+const own = await login(OWN.INITIAL_PASSWORD);
+const cookie = own.headers["set-cookie"]?.map((c) => c.split(";")[0]).join("; ");
+check("for the one who guesses, not for the owner", cookie, own);
+const changed = await call(23910, { method: "PATCH", path: "/api/settings", headers: { cookie: cookie || "" }, body: { requireLogin: false, observabilityBatchSize: 1, requireApiKey: false } });
+check("the owner can change settings", changed.status === 200, changed);
+
+// ── one chat ────────────────────────────────────────────────────────────────
+const db = provider(dir);
+let r = await call(23910, chat(false));
+check("a chat works after the first start", r.status === 200 && JSON.parse(r.body).choices, r);
+check("and is sent by the gateway", /^VansRouter\//.test(mock.calls().find((c) => c.method === "POST").headers["user-agent"]), mock.calls());
+try {
+  const big = path.join(work, "big.json");
+  fs.writeFileSync(big, JSON.stringify({ ...chat(false).body, messages: [{ role: "user", content: "x".repeat(300_000) }] }));
+  const { stdout: out } = await promisify(execFile)("curl", ["-s", "--http2", "-H", "content-type: application/json", "--data-binary", `@${big}`, "-w", " %{http_code}", "http://127.0.0.1:23910/v1/chat/completions"]);
+  check("an offer of HTTP/2 does no harm", out.endsWith(" 200") && out.includes("choices"), out);
+} catch (e) { check("an offer of HTTP/2 does no harm", false, e.message); }
+
+// ── dashboard ───────────────────────────────────────────────────────────────
+switchTo(db, "slow");
+const usage = listen(23910, "/api/usage/stream");
+await until(() => usage.events.length);
+const active = (e) => e.activeRequests?.find((x) => x.model === "m-1");
+const running = call(23910, chat(true));
+const seen = await until(() => usage.events.find(active));
+check("a running request shows on the usage page", seen && active(seen).account === "slow" && active(seen).count === 1, usage.events.at(-1));
+check("and in its totals", (await api(23910, "GET", "/api/usage/stats")).json.activeRequests?.length === 1);
+r = await running;
+check("its stream is whole", r.status === 200 && r.body.endsWith("data: [DONE]\n\n"), r.body.slice(-200));
+check("it goes from the page afterwards", await until(() => { const e = usage.events.at(-1); return e?.activeRequests && !active(e) && e.recentRequests?.length; }), usage.events.at(-1));
+const total = async () => (await api(23910, "GET", "/api/usage/stats")).json;
+check("all three requests are counted", (await until(async () => (await total()).totalRequests === 3)) === true, await total());
+usage.close();
+
+const logs = listen(23910, "/api/translator/console-logs/stream");
+await until(() => logs.events.length);
+await call(23910, chat(false));
+await call(23910, { method: "GET", path: "/api/nothing", headers: {} });
+check("the console shows a new request", await until(() => logs.events.some((e) => JSON.stringify(e).includes("POST uji/m-1"))), logs.events.slice(-3));
+let lines = (await api(23910, "GET", "/api/translator/console-logs")).json.logs;
+check("the console has lines of both programs", lines.some((l) => l.includes("[Gateway]")) && lines.some((l) => l.includes("Next.js") || l.includes("[DB]")), lines);
+await api(23910, "DELETE", "/api/translator/console-logs");
+lines = (await api(23910, "GET", "/api/translator/console-logs")).json.logs;
+check("and can be cleared", lines.length < 3, lines);
+logs.close();
+
+// ── clients that leave ──────────────────────────────────────────────────────
+switchTo(db, "hang");
+r = await call(23910, chat(true, { leave: 300 }));
+check("a client can leave a stream", r.how === "left" && r.body.includes("data: "), r);
+check("the provider is told", await until(() => mock.open() === 0), mock.open());
+check("nothing stays running", await until(async () => (await total()).activeRequests.length === 0), (await total()).activeRequests);
+check("the account is not blamed", !Object.keys(JSON.parse(db.prepare("SELECT data FROM providerConnections WHERE id='conn-hang'").get().data)).some((k) => k.startsWith("modelLock_")));
+
+// ── Node ends ───────────────────────────────────────────────────────────────
+switchTo(db, "ok");
+const old = child(rust.pid);
+process.kill(old, "SIGKILL");
+await until(() => !alive(old));
+r = await call(23910, chat(false));
+check("chats go on while Node is down", r.status === 200, r);
+r = await call(23910, { method: "GET", path: "/api/health", headers: {} });
+check("the dashboard waits for Node to come back", r.status === 200 && child(rust.pid) !== old, r);
+
+// ── the end ─────────────────────────────────────────────────────────────────
+const second = child(rust.pid);
+switchTo(db, "slow");
+const last = call(23910, chat(true));
+await wait(150);
+let t = Date.now();
+await rust.stop();
+check("SIGTERM ends both", !alive(rust.pid) && !alive(second) && Date.now() - t < 9000, Date.now() - t);
+await last;
+switchTo(db, "ok");
+rust = await start("rust", dir, 23910, mock, OWN);
+r = await call(23910, chat(false));
+check("it starts again on the same data", r.status === 200, r);
+const third = child(rust.pid);
+await wait(300);
+process.kill(rust.pid, "SIGKILL");
+check("Node does not outlive the gateway", await until(() => !alive(third), 8000));
+const rows = db.prepare("SELECT COUNT(*) AS n FROM usageHistory").get().n;
+check("every finished request was counted", rows >= 6, rows);
+db.close();
+mock.close();
+console.log(failed ? `${failed} failed` : "all fine");
+process.exit(failed ? 1 : 0);

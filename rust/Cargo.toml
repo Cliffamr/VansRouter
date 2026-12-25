@@ -1,6 +1,6 @@
 [workspace]
 resolver = "2"
-members = ["crates/core", "crates/translate", "crates/engine", "crates/store", "crates/parity"]
+members = ["crates/core", "crates/translate", "crates/engine", "crates/store", "crates/gateway", "crates/parity"]
 
 [workspace.package]
 version = "0.92.9"
@@ -33,7 +33,11 @@ uuid = { version = "1", features = ["v4"] }
 bytes = "1"
 futures-util = "0.3"
 tokio = { version = "1", features = ["full"] }
+tokio-util = "0.7"
 rusqlite = { version = "0.32", features = ["bundled"] }
+axum = { version = "0.8", default-features = false, features = ["http1", "tokio"] }
+hyper-util = { version = "0.1", features = ["client-legacy", "http1", "tokio"] }
+reqwest = { version = "0.12", default-features = false, features = ["rustls-tls", "stream", "socks", "gzip", "brotli", "deflate"] }
 
 [profile.dev]
 debug = "line-tables-only"

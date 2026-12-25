@@ -62,9 +62,21 @@ fn connect(path: &Path) -> Result<Connection> {
     Ok(c)
 }
 
+/// Without a native driver Node keeps the database in memory (sql.js) and
+/// writes the whole file now and then. Only native drivers switch it to WAL mode.
+fn is_shared(path: &Path) -> Result<bool> {
+    let mut head = [0u8; 20];
+    let mut file = std::fs::File::open(path).map_err(|e| e.to_string())?;
+    std::io::Read::read_exact(&mut file, &mut head).map_err(|e| e.to_string())?;
+    Ok(head[18..] == [2, 2])
+}
+
 impl Db {
     /// Opens an existing database. Fails while Node has not created or migrated it yet.
     pub fn open(path: &Path) -> Result<Db> {
+        if !is_shared(path)? {
+            return Err("Node does not write to it directly".into());
+        }
         let writer = connect(path)?;
         let db = Db {
             path: path.to_path_buf(),
@@ -242,4 +254,28 @@ pub fn data_dir() -> PathBuf {
 
 pub fn database_file(data_dir: &Path) -> PathBuf {
     data_dir.join("db").join("data.sqlite")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn leaves_a_database_kept_in_memory_alone() {
+        let file = std::env::temp_dir().join(format!("vr-store-{}.sqlite", std::process::id()));
+        let with = |mode: &str| {
+            let c = Connection::open(&file).unwrap();
+            c.query_row(&format!("PRAGMA journal_mode = {mode}"), [], |_| Ok(())).unwrap();
+            c.execute_batch("CREATE TABLE IF NOT EXISTS _meta (key TEXT PRIMARY KEY, value TEXT)").unwrap();
+            c.execute("INSERT OR REPLACE INTO _meta VALUES ('schemaVersion', ?1), ('backupSchemaVersion', ?1)", [SCHEMA_VERSION.to_string()]).unwrap();
+        };
+        assert!(Db::open(&file).is_err());
+        with("DELETE");
+        assert!(Db::open(&file).err().unwrap().contains("Node does not write"));
+        with("WAL");
+        assert!(Db::open(&file).is_ok());
+        for end in ["", "-wal", "-shm"] {
+            let _ = std::fs::remove_file(format!("{}{end}", file.display()));
+        }
+    }
 }

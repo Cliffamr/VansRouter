@@ -7,7 +7,7 @@
 use crate::js::{self, *};
 use crate::obj;
 use crate::re::JsRegex;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 use std::sync::{LazyLock, OnceLock, RwLock};
 
@@ -26,6 +26,7 @@ table!(PRICING, "pricing.json");
 table!(THINKING, "thinking.json");
 table!(ERRORS, "errors.json");
 table!(SIGNATURES, "signatures.json");
+table!(NODE_ONLY, "nodeOnly.json");
 
 fn re_of(v: &Value) -> JsRegex {
     let r = v.g("$re");
@@ -38,6 +39,10 @@ pub fn provider(id: &str) -> &'static Value {
 }
 pub fn quirk(id: &str, name: &str) -> &'static Value {
     provider(id).g("quirks").g(name)
+}
+/// Providers whose requests only the Node side makes.
+pub fn node_only(id: &str) -> bool {
+    NODE_ONLY.arr().iter().any(|p| p == id)
 }
 /// Registry entry by provider id.
 pub fn registry_entry(id: &str) -> &'static Value {
@@ -473,6 +478,65 @@ pub fn model_upstream_id(alias: &str, id: &str, client: &Value) -> String {
 /// `resolveProviderAlias(aliasOrId)`
 pub fn resolve_provider_alias(a: &str) -> &str {
     ALIASES.g("toProvider").g(a).nes().unwrap_or(a)
+}
+/// Whether a model prefix names a built-in provider (`RESERVED_PROVIDER_PREFIXES`).
+pub fn is_provider_name(prefix: &str) -> bool {
+    static NAMES: LazyLock<HashSet<&'static str>> = LazyLock::new(|| {
+        let names = |e: &'static Value| [e.g("id"), e.g("alias")].into_iter().chain(e.g("aliases").arr()).filter_map(|n| n.nes());
+        REGISTRY.arr().iter().flat_map(names).collect()
+    });
+    NAMES.contains(prefix)
+}
+/// `AI_PROVIDERS`: the dashboard's providers, category by category.
+pub fn ui_providers() -> &'static [&'static Value] {
+    static LIST: LazyLock<Vec<&'static Value>> = LazyLock::new(|| {
+        let of = |category: &'static str| REGISTRY.arr().iter().filter(move |e| e.g("category") == category);
+        ["free", "freeTier", "oauth", "apikey", "webCookie"].into_iter().flat_map(of).collect()
+    });
+    &LIST
+}
+/// `alias` of a dashboard provider.
+pub fn ui_alias(entry: &'static Value) -> Option<&'static str> {
+    entry.g("uiAlias").nes().or(entry.g("alias").nes())
+}
+/// `getProviderByAlias(name)`: a dashboard provider by alias or id, else null.
+pub fn ui_provider(name: &str) -> &'static Value {
+    static BY_NAME: LazyLock<HashMap<&'static str, &'static Value>> = LazyLock::new(|| {
+        let mut m = HashMap::new();
+        for e in ui_providers() {
+            for name in ui_alias(e).into_iter().chain([e.g("id").s()]).chain(e.g("aliases").arr().iter().map(|a| a.s())) {
+                m.entry(name).or_insert(*e);
+            }
+        }
+        m
+    });
+    BY_NAME.get(name).copied().unwrap_or(&NULL)
+}
+/// `resolveProviderId(aliasOrId)` of `shared/constants/providers.js`
+pub fn resolve_provider_id(name: &str) -> &str {
+    ui_provider(name).g("id").nes().unwrap_or(name)
+}
+/// The provider behind the first part of a listed model id
+/// (`ALIAS_TO_PROVIDER_ID` of `allowedModels.js`).
+pub fn provider_of_alias(alias: &str) -> &str {
+    static BY_ALIAS: LazyLock<HashMap<&'static str, &'static str>> = LazyLock::new(|| {
+        let mut m = HashMap::new();
+        if let Value::Object(o) = ALIASES.g("idToAlias") {
+            m.extend(o.iter().map(|(id, alias)| (alias.s(), id.as_str())));
+        }
+        for e in ui_providers() {
+            let id = e.g("id").s();
+            m.extend(ui_alias(e).into_iter().chain(e.g("aliases").arr().iter().map(|a| a.s())).map(|a| (a, id)));
+        }
+        m
+    });
+    BY_ALIAS.get(alias).copied().unwrap_or(alias)
+}
+/// `getProviderAlias(providerId)`
+pub fn provider_alias(id: &str) -> &str {
+    static BY_ID: LazyLock<HashMap<&'static str, &'static str>> =
+        LazyLock::new(|| ui_providers().iter().filter_map(|e| Some((e.g("id").s(), ui_alias(e)?))).collect());
+    BY_ID.get(id).copied().unwrap_or(id)
 }
 /// `parseModel(modelStr)`
 pub fn parse_model(s: &str) -> Value {

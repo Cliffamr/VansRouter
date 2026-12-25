@@ -1,0 +1,314 @@
+// The requests that are sent to both servers. Each case brings its own rows
+// (nodes, accounts, combos, keys), which are removed again afterwards.
+import fs from "node:fs";
+import { SCRIPTS } from "./mock.mjs";
+
+const read = (name) => JSON.parse(fs.readFileSync(new URL(`../../crates/core/data/${name}.json`, import.meta.url)));
+const PIXEL = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==";
+
+// ── client requests ─────────────────────────────────────────────────────────
+
+const PATHS = { openai: "/v1/chat/completions", claude: "/v1/messages", responses: "/v1/responses" };
+const WEATHER = { type: "object", properties: { city: { type: "string" }, unit: { type: "string", enum: ["c", "f"] } }, required: ["city"], additionalProperties: false };
+const FILE = { type: "object", properties: { path: { type: "string" } }, required: ["path"] };
+
+/** A short request, and one with most of what clients send. */
+const BODIES = {
+  openai: {
+    small: () => ({ messages: [{ role: "user", content: "Halo" }] }),
+    rich: () => ({
+      messages: [
+        { role: "system", content: "Jawab singkat." },
+        { role: "user", content: [{ type: "text", text: "Apa ini?" }, { type: "image_url", image_url: { url: `data:image/png;base64,${PIXEL}` } }] },
+        { role: "assistant", content: "Titik.", tool_calls: [{ id: "call_abc123", type: "function", function: { name: "get_weather", arguments: '{"city":"Kediri"}' } }] },
+        { role: "tool", tool_call_id: "call_abc123", content: '{"temp":31}' },
+        { role: "user", content: "Lanjut" },
+      ],
+      tools: [
+        { type: "function", function: { name: "get_weather", description: "Cuaca", parameters: WEATHER } },
+        { type: "function", function: { name: "read_file", description: "Baca", parameters: FILE } },
+      ],
+      tool_choice: "auto", temperature: 0.4, top_p: 0.9, max_tokens: 700, stop: ["END"], user: "tester", reasoning_effort: "high",
+    }),
+  },
+  claude: {
+    small: () => ({ max_tokens: 300, messages: [{ role: "user", content: "Halo" }] }),
+    rich: () => ({
+      max_tokens: 9000,
+      system: [{ type: "text", text: "Jawab singkat.", cache_control: { type: "ephemeral" } }],
+      messages: [
+        { role: "user", content: [{ type: "text", text: "Apa ini?" }, { type: "image", source: { type: "base64", media_type: "image/png", data: PIXEL } }] },
+        { role: "assistant", content: [{ type: "text", text: "Titik." }, { type: "tool_use", id: "toolu_abc123", name: "get_weather", input: { city: "Kediri" } }] },
+        { role: "user", content: [{ type: "tool_result", tool_use_id: "toolu_abc123", content: [{ type: "text", text: '{"temp":31}' }] }, { type: "text", text: "Lanjut" }] },
+      ],
+      tools: [{ name: "get_weather", description: "Cuaca", input_schema: WEATHER }, { name: "read_file", description: "Baca", input_schema: FILE }],
+      tool_choice: { type: "auto" }, temperature: 1, thinking: { type: "enabled", budget_tokens: 4000 }, metadata: { user_id: "user_x_account__session_11111111-2222-4333-8444-555555555555" },
+    }),
+  },
+  responses: {
+    small: () => ({ input: "Halo" }),
+    rich: () => ({
+      instructions: "Jawab singkat.",
+      input: [
+        { type: "message", role: "user", content: [{ type: "input_text", text: "Apa ini?" }, { type: "input_image", image_url: `data:image/png;base64,${PIXEL}` }] },
+        { type: "message", role: "assistant", content: [{ type: "output_text", text: "Titik." }] },
+        { type: "function_call", call_id: "call_abc123", name: "get_weather", arguments: '{"city":"Kediri"}' },
+        { type: "function_call_output", call_id: "call_abc123", output: '{"temp":31}' },
+        { type: "message", role: "user", content: [{ type: "input_text", text: "Lanjut" }] },
+      ],
+      tools: [{ type: "function", name: "get_weather", description: "Cuaca", parameters: WEATHER, strict: false }, { type: "function", name: "read_file", parameters: FILE }],
+      tool_choice: "auto", parallel_tool_calls: true, reasoning: { effort: "medium", summary: "auto" }, max_output_tokens: 900, store: false, include: ["reasoning.encrypted_content"], prompt_cache_key: "cache-1",
+    }),
+  },
+};
+const HEADERS = {
+  openai: {},
+  claude: { "anthropic-version": "2023-06-01", "user-agent": "tester/1.0" },
+  responses: { accept: "text/event-stream" },
+};
+/** One request of a client. `stream: undefined` leaves the field out. */
+export function ask(client, model, { stream, size = "small", headers = {}, ...more } = {}) {
+  return { method: "POST", path: PATHS[client], headers: { ...HEADERS[client], ...headers }, body: { model, ...BODIES[client][size](), ...(stream === undefined ? {} : { stream }), ...more } };
+}
+
+// ── rows ────────────────────────────────────────────────────────────────────
+
+let serial = 0;
+const uuid = () => { serial += 1; return `00000000-0000-4000-8000-${String(serial).padStart(12, "0")}`; };
+const DATE = "2026-01-01T00:00:00.000Z";
+
+const KINDS = {
+  chat: ["openai-compatible", "openai-compatible-chat", { apiType: "chat" }],
+  responses: ["openai-compatible", "openai-compatible-responses", { apiType: "responses" }],
+  claude: ["anthropic-compatible", "anthropic-compatible", {}],
+};
+export function account(provider, script, more = {}) {
+  const { name, priority = 1, isActive = 1, authType = "apikey", email = null, ...data } = more;
+  const id = uuid();
+  return { id, provider, authType, name: name ?? `akun-${id.slice(-3)}`, email, priority, isActive, data: { apiKey: `sk-${script}`, testStatus: "active", ...data } };
+}
+/** A compatible provider with one account per script. Returns its prefix. */
+function compatible(rows, kind, scripts, more = {}) {
+  const [type, stem, extra] = KINDS[kind];
+  const id = `${stem}-${uuid()}`;
+  const prefix = `p${serial}`;
+  const psd = { prefix, ...extra, baseUrl: "http://127.0.0.1:MOCK/v1", nodeName: `Uji ${prefix}` };
+  rows.nodes.push({ id, type, name: `Uji ${prefix}`, data: { prefix, ...extra, baseUrl: psd.baseUrl } });
+  scripts.forEach((s, i) => {
+    const [script, own] = Array.isArray(s) ? s : [s, {}];
+    rows.connections.push(account(id, script, { priority: i + 1, ...more, ...own, providerSpecificData: { ...psd, ...(own.providerSpecificData || {}) } }));
+  });
+  return { prefix, id };
+}
+export const empty = () => ({ nodes: [], connections: [], combos: [], keys: [], kv: [] });
+const combo = (rows, name, models, more = {}) => rows.combos.push({ id: uuid(), name, kind: null, models, context_length: null, ...more });
+const key = (rows, value, more = {}) => rows.keys.push({ id: uuid(), key: value, name: `Kunci ${serial}`, machineId: "m", isActive: 1, allowedProviders: null, allowedCombos: null, allowedKinds: null, ...more });
+
+// ── cases ───────────────────────────────────────────────────────────────────
+
+export const cases = [];
+function add(name, build) {
+  const rows = empty();
+  const made = build(rows);
+  cases.push({ name, rows, ...(Array.isArray(made) ? { steps: made } : made) });
+}
+
+const SHAPES = ["comments", "crlf", "cut", "cut0", "nodone", "bytes", "reset", "reset0", "gz", "jsonforstream", "sseforjson", "sseforjsonreset", "badjson", "html", "plain", "nobody", "sseerr", "sseerrlate", "flaky", "flaky2", "ratelimited", "early", "early2", "expired", "emptythenok", "slow"];
+const CLIENTS = Object.keys(PATHS);
+
+// These wait between their retries, up to nine seconds. Unless FULL=1, they are
+// not sent in every combination of formats.
+const SLOW = ["e401", "e403", "e502", "e503", "expired", "flaky2", "html", "nobody", "reset0"];
+const skip = (script, client, kind, stream) => process.env.FULL !== "1" && SLOW.includes(script) && !(kind === "chat" && client === "openai") && !(stream && kind === client);
+
+// Every answer a provider can give, in each format, for each client.
+for (const kind of Object.keys(KINDS)) {
+  for (const client of CLIENTS) {
+    for (const script of [...SCRIPTS.says, ...SCRIPTS.fails, ...SHAPES]) {
+      for (const stream of [true, false]) {
+        if (skip(script, client, kind, stream)) continue;
+        const size = ["ok", "tools", "think"].includes(script) ? "rich" : "small";
+        add(`format/${kind}/${client}/${script}/${stream ? "stream" : "json"}`, (rows) => {
+          const { prefix } = compatible(rows, kind, [script]);
+          return [ask(client, `${prefix}/m-1`, { stream, size })];
+        });
+      }
+    }
+  }
+}
+
+// Built-in providers: address, headers and body of each.
+const models = read("models");
+const aliases = read("aliases");
+const PROVIDERS = read("providers");
+const PSD = {
+  "azure": { azureEndpoint: "https://api.openai.com", deployment: "dep-1", apiVersion: "2024-10-01-preview", organization: "org-1" },
+  "cloudflare-ai": { accountId: "acc-1" },
+  "ollama-local": { baseUrl: "http://127.0.0.1:MOCK" },
+};
+function firstModel(id) {
+  const alias = aliases.idToAlias?.[id] || id;
+  const list = models[alias] || models[id] || [];
+  const llm = list.find((m) => !m.type && !m.kind) || list[0];
+  return llm?.id || "m-1";
+}
+for (const id of Object.keys(PROVIDERS)) {
+  for (const [client, stream, script] of [["openai", true, "tools"], ["openai", false, "ok"], ["claude", true, "think"], ["responses", false, "tools"], ["openai", true, "e400"], ["openai", true, "e429ra"]]) {
+    add(`provider/${id}/${client}/${script}/${stream ? "stream" : "json"}`, (rows) => {
+      rows.connections.push(account(id, script, { providerSpecificData: PSD[id] || {} }));
+      return [ask(client, `${id}/${firstModel(id)}`, { stream, size: script === "e400" || script === "e429ra" ? "small" : "rich" })];
+    });
+  }
+}
+for (const id of ["gemini", "ollama", "perplexity-agent", "deepseek", "glm"]) {
+  for (const client of CLIENTS) {
+    for (const script of [...SCRIPTS.says, ...SHAPES, "e401", "e500", "e503", "e400ctx"]) {
+      for (const stream of [true, false]) {
+        if (skip(script, client, "", stream)) continue;
+        add(`builtin/${id}/${client}/${script}/${stream ? "stream" : "json"}`, (rows) => {
+          rows.connections.push(account(id, script, { providerSpecificData: PSD[id] || {} }));
+          return [ask(client, `${id}/${firstModel(id)}`, { stream })];
+        });
+      }
+    }
+  }
+}
+
+// Several accounts.
+const later = (s) => ({ $later: s });
+const times = (n, step) => Array.from({ length: n }, () => structuredClone(step));
+function accounts(name, scripts, steps, more = {}) {
+  for (const stream of [true, false]) {
+    add(`accounts/${name}/${stream ? "stream" : "json"}`, (rows) => {
+      const { prefix, id } = compatible(rows, "chat", scripts);
+      const made = steps(prefix, stream, rows, id);
+      return { steps: made, ...(typeof more === "function" ? more(prefix, id) : more) };
+    });
+  }
+}
+const one = (p, stream) => [ask("openai", `${p}/m-1`, { stream })];
+const three = (p, stream) => times(3, ask("openai", `${p}/m-1`, { stream }));
+accounts("limit-then-ok", ["e429", "ok"], three);
+accounts("limit-after-then-ok", ["e429ra", "ok"], three);
+accounts("server-error-then-ok", ["e500", "e503", "ok"], three);
+accounts("login-then-ok", ["e401", "ok"], three);
+accounts("all-limited", ["e429", "e429ra"], one);
+accounts("all-limited-asked-twice", ["e429ra", "e429ra"], (p, s) => times(2, ask("openai", `${p}/m-1`, { stream: s })));
+accounts("eight-broken", Array(8).fill("e500"), one);
+accounts("quota-locks-model", ["quota", "ok"], (p, s) => [...three(p, s), ask("openai", `${p}/m-2`, { stream: s })]);
+accounts("bad-request-is-final", ["e400", "ok"], one);
+accounts("too-long-is-final", ["e400ctx", "ok"], one);
+accounts("policy", ["policy", "ok"], one);
+accounts("missing-model", ["e404", "ok"], one);
+accounts("payment", ["e402", "billing", "ok"], one);
+accounts("off", [["e500", { isActive: 0 }], "ok"], one);
+accounts("only-off", [["ok", { isActive: 0 }]], one);
+accounts("none", [], one);
+accounts("waiting", [["ok", { rateLimitedUntil: later(90), testStatus: "unavailable" }], "ok"], one);
+accounts("only-waiting", [["ok", { rateLimitedUntil: later(90), testStatus: "unavailable", lastError: "Too fast", errorCode: 429 }]], one);
+accounts("only-waiting-short", [["ok", { rateLimitedUntil: later(1.2), testStatus: "unavailable", lastError: "Too fast", errorCode: 429 }]], one);
+accounts("waited", [["ok", { rateLimitedUntil: later(-5), testStatus: "unavailable", lastError: "Too fast", errorCode: 429, backoffLevel: 2 }]], one);
+accounts("model-locked", [["ok", { "modelLock_m-1": later(90) }], "ok"], (p, s) => [...one(p, s), ask("openai", `${p}/m-2`, { stream: s })]);
+accounts("chosen", ["ok", ["ok", {}], "ok"], (p, s, rows) => [ask("openai", `${p}/m-1`, { stream: s, headers: { "x-connection-id": rows.connections[1].id } })]);
+accounts("chosen-broken", ["ok", "e500", "ok"], (p, s, rows) => [ask("openai", `${p}/m-1`, { stream: s, headers: { "x-connection-id": rows.connections[1].id } })]);
+accounts("chosen-unknown", ["ok", "ok"], (p, s) => [ask("openai", `${p}/m-1`, { stream: s, headers: { "x-connection-id": "nobody" } })]);
+accounts("round-robin", ["ok", "ok", "ok"], (p, s) => times(7, ask("openai", `${p}/m-1`, { stream: s })), { settings: { fallbackStrategy: "round-robin", stickyRoundRobinLimit: 2 } });
+accounts("round-robin-one-provider", ["ok", "ok", "ok"], (p, s) => times(5, ask("openai", `${p}/m-1`, { stream: s })), (p, id) => ({ settings: { providerStrategies: { [id]: { fallbackStrategy: "round-robin", stickyRoundRobinLimit: 1 } } } }));
+accounts("random", ["ok"], one, { settings: { fallbackStrategy: "random" } });
+accounts("breaker", Array(8).fill("e500"), three);
+// Enough accounts for both requests: whose lock ends first after a wait is chance.
+accounts("breaker-off", Array(12).fill("e500"), (p, s) => times(2, ask("openai", `${p}/m-1`, { stream: s })), { settings: { circuitBreakerEnabled: false } });
+accounts("locked-then-asked", ["e500"], (p, s) => times(2, ask("openai", `${p}/m-1`, { stream: s })));
+accounts("network", ["reset0", "ok"], one);
+accounts("early-end", ["early", "ok"], one);
+accounts("early-end-twice", ["early2", "ok"], one);
+accounts("own-model-name", ["ok"], (p, s, rows, id) => [ask("openai", `${id}/m-1`, { stream: s }), ask("openai", `${p}/a/b:free`, { stream: s }), ask("openai", ` ${p}/m-1 `, { stream: s }), ask("openai", `${p}/m-1[1m]`, { stream: s })]);
+accounts("one-at-a-time", [["ok", { maxConcurrent: 1 }], "ok"], one);
+accounts("disconnect-before", ["slowhead", "ok"], (p, s) => [{ ...ask("openai", `${p}/m-1`, { stream: s }), leave: 0 }]);
+accounts("disconnect-during", ["hang", "ok"], (p) => [{ ...ask("openai", `${p}/m-1`, { stream: true }), leave: 300 }]);
+
+// Combos.
+function combos(name, build) {
+  for (const stream of [true, false]) add(`combo/${name}/${stream ? "stream" : "json"}`, (rows) => build(rows, stream));
+}
+/** One provider per script; returns the models. */
+const members = (rows, ...scripts) => scripts.map((s) => `${compatible(rows, "chat", [].concat(s)).prefix}/m-1`);
+const asks = (name, stream, n = 1, more = {}) => times(n, ask("openai", name, { stream, ...more }));
+for (const [name, scripts] of Object.entries({
+  first: ["ok", "ok"], limited: ["e429", "ok"], broken: ["e500", "e503", "ok"], "all-broken": ["e500", "e503"], "all-limited": ["e429ra", "e429"], refused: ["e400", "ok"], "too-long": ["e400ctx", "ok"],
+  login: ["e401", "ok"], missing: ["e404", "ok"], empty: ["empty", "ok"], "empty-all": ["empty", "blank"], network: ["reset0", "ok"], html: ["html", "ok"], early: ["cut0", "ok"], error: ["sseerr", "ok"], single: ["e500"], policy: ["policy", "ok"],
+})) {
+  combos(`fallback/${name}`, (rows, s) => { combo(rows, "gabung", members(rows, ...scripts)); return asks("gabung", s); });
+}
+combos("prefix", (rows, s) => { combo(rows, "gabung", members(rows, "ok")); return [...asks("combo/gabung", s), ...asks("combo/tidak-ada", s), ...asks("tidak-ada", s)]; });
+combos("round-robin", (rows, s) => { combo(rows, "gabung", members(rows, "ok", "ok", "ok")); return { steps: asks("gabung", s, 5), settings: { comboStrategy: "round-robin" } }; });
+combos("round-robin-sticky", (rows, s) => { combo(rows, "gabung", members(rows, "ok", "ok")); return { steps: asks("gabung", s, 5), settings: { comboStrategy: "round-robin", comboStickyRoundRobinLimit: 2 } }; });
+combos("round-robin-own", (rows, s) => { combo(rows, "gabung", members(rows, "ok", "e500", "ok")); return { steps: asks("gabung", s, 4), settings: { comboStrategies: { gabung: { fallbackStrategy: "round-robin" } } } }; });
+combos("fusion", (rows, s) => { combo(rows, "gabung", members(rows, "ok", "think", "ok")); return { steps: asks("gabung", s), settings: { comboStrategies: { gabung: { fallbackStrategy: "fusion" } } } }; });
+combos("fusion-one-broken", (rows, s) => { combo(rows, "gabung", members(rows, "ok", "e500", "ok")); return { steps: asks("gabung", s), settings: { comboStrategies: { gabung: { fallbackStrategy: "fusion" } } } }; });
+combos("fusion-all-broken", (rows, s) => { combo(rows, "gabung", members(rows, "e500", "e500")); return { steps: asks("gabung", s), settings: { comboStrategies: { gabung: { fallbackStrategy: "fusion" } } } }; });
+combos("nested", (rows, s) => { combo(rows, "dalam", members(rows, "e500", "ok")); combo(rows, "gabung", [...members(rows, "e429"), "dalam"]); return asks("gabung", s); });
+combos("nested-prefix", (rows, s) => { combo(rows, "dalam", members(rows, "ok")); combo(rows, "gabung", [...members(rows, "e429"), "combo/dalam"]); return asks("gabung", s); });
+combos("unknown-member", (rows, s) => { combo(rows, "gabung", ["nowhere/m", ...members(rows, "ok")]); return asks("gabung", s); });
+combos("timeout", (rows, s) => { combo(rows, "gabung", members(rows, "slowhead", "ok")); return { steps: asks("gabung", s), settings: { comboStrategies: { gabung: { targetTimeoutMs: 100 } } } }; });
+combos("image", (rows, s) => { combo(rows, "gabung", [...members(rows, "ok"), "gemini/gemini-2.5-flash"]); rows.connections.push(account("gemini", "ok")); return asks("gabung", s, 1, { size: "rich" }); });
+combos("clients", (rows, s) => { combo(rows, "gabung", members(rows, "e429", "tools")); return ["claude", "responses"].map((c) => ask(c, "gabung", { stream: s, size: "rich" })); });
+combos("node-member", (rows, s) => { combo(rows, "gabung", ["opencode/x", ...members(rows, "ok")]); return asks("gabung", s); });
+
+// API keys.
+const LOCKED = { requireApiKey: true };
+const bearer = (k) => ({ authorization: `Bearer ${k}` });
+function keys(name, build, settings = LOCKED) {
+  add(`key/${name}`, (rows) => ({ steps: build(rows, compatible(rows, "chat", ["ok"])), settings }));
+}
+keys("missing", (rows, { prefix }) => [ask("openai", `${prefix}/m-1`), ask("claude", `${prefix}/m-1`), { method: "GET", path: "/v1/models" }]);
+keys("wrong", (rows, { prefix }) => [ask("openai", `${prefix}/m-1`, { headers: bearer("nope") }), ask("claude", `${prefix}/m-1`, { headers: { "x-api-key": "nope" } }), { method: "GET", path: "/v1/models", headers: bearer("nope") }]);
+keys("right", (rows, { prefix }) => { key(rows, "sk-right"); return [ask("openai", `${prefix}/m-1`, { headers: bearer("sk-right") }), ask("claude", `${prefix}/m-1`, { headers: { "x-api-key": "sk-right" } }), { method: "GET", path: "/v1/models", headers: bearer("sk-right") }]; });
+keys("listed", (rows, { prefix }) => { key(rows, "sk-right"); rows.connections[0].data.providerSpecificData.enabledModels = ["m-1", "m-3"]; return ["m-1", "m-2", "m-3"].map((m) => ask("openai", `${prefix}/${m}`, { headers: bearer("sk-right") })).concat({ method: "GET", path: "/v1/models", headers: bearer("sk-right") }); });
+keys("switched-off", (rows, { prefix }) => { key(rows, "sk-off", { isActive: 0 }); return [ask("openai", `${prefix}/m-1`, { headers: bearer("sk-off") })]; });
+keys("providers", (rows, { prefix, id }) => { key(rows, "sk-a", { allowedProviders: [id] }); key(rows, "sk-b", { allowedProviders: ["openai"] }); key(rows, "sk-c", { allowedProviders: [] }); rows.connections[0].data.providerSpecificData.enabledModels = ["m-1"]; return ["sk-a", "sk-b", "sk-c"].flatMap((k) => [ask("openai", `${prefix}/m-1`, { headers: bearer(k) }), { method: "GET", path: "/v1/models", headers: bearer(k) }]); });
+keys("combos", (rows, { prefix }) => { combo(rows, "satu", [`${prefix}/m-1`]); combo(rows, "dua", [`${prefix}/m-1`]); key(rows, "sk-a", { allowedCombos: ["satu"] }); key(rows, "sk-c", { allowedCombos: [] }); rows.connections[0].data.providerSpecificData.enabledModels = ["m-1"]; return ["sk-a", "sk-c"].flatMap((k) => [...["satu", "dua", "combo/satu"].map((m) => ask("openai", m, { headers: bearer(k) })), { method: "GET", path: "/v1/models", headers: bearer(k) }]); });
+keys("kinds", (rows, { prefix }) => { key(rows, "sk-a", { allowedKinds: ["llm"] }); key(rows, "sk-b", { allowedKinds: ["embedding"] }); rows.connections[0].data.providerSpecificData.enabledModels = ["m-1"]; return ["sk-a", "sk-b"].flatMap((k) => [ask("openai", `${prefix}/m-1`, { headers: bearer(k) }), ...["", "/image", "/embedding"].map((x) => ({ method: "GET", path: `/v1/models${x}`, headers: bearer(k) }))]); });
+const FAR = { "x-forwarded-for": "203.0.113.9" };
+keys("remote", (rows, { prefix }) => { key(rows, "sk-right"); return [ask("openai", `${prefix}/m-1`, { headers: FAR }), ask("openai", `${prefix}/m-1`, { headers: { ...FAR, ...bearer("nope") } }), ask("openai", `${prefix}/m-1`, { headers: { ...FAR, ...bearer("sk-right") } }), { ...ask("openai", `${prefix}/m-1`, { headers: FAR }), path: "/v1/chat/completions?key=sk-right" }, { method: "GET", path: "/v1/models", headers: FAR }, { method: "GET", path: "/v1/models", headers: { ...FAR, "x-api-key": "sk-right" } }, ask("openai", `${prefix}/m-1`, { headers: { origin: "https://evil.example" } })]; }, {});
+keys("remote-open", (rows, { prefix }) => [ask("openai", `${prefix}/m-1`, { headers: FAR }), ask("openai", `${prefix}/m-1`, { headers: { ...FAR, ...bearer("nope") } })], { allowRemoteNoApiKey: true });
+keys("remote-locked", (rows, { prefix }) => { key(rows, "sk-right"); return [ask("openai", `${prefix}/m-1`, { headers: { ...FAR, ...bearer("sk-right") } }), ask("openai", `${prefix}/m-1`, { headers: { ...FAR, "x-9r-real-ip": "127.0.0.1" } })]; });
+
+// Lists of models.
+const get = (path, headers = {}) => ({ method: "GET", path, headers });
+add("models/nothing", () => [get("/v1/models")]);
+add("models/kinds", (rows) => { rows.connections.push(account("openai", "ok"), account("gemini", "ok"), account("elevenlabs", "ok"), account("deepgram", "ok")); return ["", "/image", "/tts", "/stt", "/embedding", "/video", "/image-to-text", "/web", "/none", "/info"].map((k) => get(`/v1/models${k}`)); });
+add("models/chosen", (rows) => { compatible(rows, "chat", [["ok", { providerSpecificData: { enabledModels: ["x-1", "gpt-image-9", "x-1", " "] } }]]); rows.connections.push(account("deepseek", "ok")); combo(rows, "gabung", ["deepseek/deepseek-chat"], { context_length: 1234 }); combo(rows, "cari", ["deepseek/deepseek-chat"], { kind: "webSearch" }); return [get("/v1/models"), get("/v1/models/web"), get("/v1/v1/models"), get("/api/v1/models")]; });
+add("models/custom-and-off", (rows) => { rows.connections.push(account("deepseek", "ok")); rows.kv.push(["customModels", "ds|baru|llm", { providerAlias: "ds", id: "baru", type: "llm", name: "Baru" }], ["disabledModels", "ds", ["deepseek-chat"]], ["modelAliases", "cepat", "deepseek/deepseek-reasoner"]); return [get("/v1/models"), ask("openai", "cepat")]; });
+
+// What never reaches a provider.
+add("refused/body", () => [
+  { method: "POST", path: "/v1/chat/completions", raw: "{not json" }, { method: "POST", path: "/v1/messages", raw: "" }, { method: "POST", path: "/v1/responses", raw: "nope" },
+  { method: "POST", path: "/v1/chat/completions", body: { messages: [] } }, { method: "POST", path: "/v1/chat/completions", body: { model: "", messages: [] } }, { method: "POST", path: "/v1/chat/completions", body: { model: 5, messages: [] } },
+  { method: "POST", path: "/v1/chat/completions", raw: "[1]" }, { method: "POST", path: "/v1/chat/completions", raw: "null" }, { method: "POST", path: "/v1/responses", raw: "null" },
+  { method: "POST", path: "/v1/chat/completions", body: { model: "a/b", messages: [], x: "y".repeat(9 * 1024 * 1024) } }, { method: "POST", path: "/v1/responses", body: { model: "a/b", x: "y".repeat(9 * 1024 * 1024) } },
+]);
+add("refused/names", () => ["nowhere/m", "openai/gpt-5", "gpt-5", "claude-sonnet-4-5", "just-a-name", "/x", "x/", "combo/none"].map((m) => ask("openai", m)));
+add("refused/methods", () => [get("/v1/chat/completions"), { method: "OPTIONS", path: "/v1/chat/completions" }, { method: "OPTIONS", path: "/v1/models" }, { method: "HEAD", path: "/v1/models" }, { method: "DELETE", path: "/v1/messages" }, get("/v1"), get("/v1/nothing")]);
+add("bypass/claude-cli", (rows) => {
+  const { prefix } = compatible(rows, "claude", ["ok"]);
+  const cli = { "user-agent": "claude-cli/2.0.0 (external, cli)" };
+  return [
+    ask("claude", `${prefix}/m-1`, { headers: cli, messages: [{ role: "user", content: "Warmup" }] }),
+    ask("claude", `${prefix}/m-1`, { headers: cli, stream: true, messages: [{ role: "user", content: "Warmup" }] }),
+    ask("claude", `${prefix}/m-1`, { headers: cli, messages: [{ role: "user", content: "count" }] }),
+    ask("claude", `${prefix}/m-1`, { headers: cli, system: [{ type: "text", text: "Analyze if this message indicates a new conversation topic. isNewTopic" }], messages: [{ role: "user", content: "Buat situs" }] }),
+    ask("claude", `${prefix}/m-1`, { headers: cli, messages: [{ role: "user", content: "Tulis" }, { role: "assistant", content: "{" }] }),
+  ];
+});
+add("count/tokens", () => [{ method: "POST", path: "/v1/messages/count_tokens", body: BODIES.claude.rich() }, { method: "POST", path: "/v1/messages/count_tokens", raw: "x" }]);
+add("paths/rewrites", (rows) => { const { prefix } = compatible(rows, "chat", ["ok"]); return ["/v1/v1/chat/completions", "/api/v1/chat/completions", "/api/v1/messages", "/codex/responses", "/codex/anything", "/responses", "/v1/chat/completions/"].map((path) => ({ ...ask(path.includes("messages") ? "claude" : /codex|\/responses/.test(path) ? "responses" : "openai", `${prefix}/m-1`), path })); });
+add("stream/accept", (rows) => { const { prefix } = compatible(rows, "chat", ["ok"]); return [ask("openai", `${prefix}/m-1`, { headers: { accept: "text/event-stream" } }), ask("openai", `${prefix}/m-1`, { headers: { accept: "application/json" } }), ask("openai", `${prefix}/m-1`, { stream: true, headers: { accept: "application/json" } }), ask("claude", `${prefix}/m-1`), ask("responses", `${prefix}/m-1`)]; });
+
+// Token savers.
+const LONG = Array.from({ length: 400 }, (_, i) => `src/file${i % 7}.js:${i}: const nilai${i} = hitung(${i}); // baris`).join("\n");
+const TOOLY = { messages: [{ role: "user", content: "Cari" }, { role: "assistant", content: null, tool_calls: [{ id: "call_grep1", type: "function", function: { name: "Bash", arguments: '{"command":"grep -rn nilai src"}' } }] }, { role: "tool", tool_call_id: "call_grep1", content: LONG }, { role: "user", content: "Ringkas" }] };
+for (const [name, settings] of Object.entries({ off: { rtkEnabled: false }, on: { rtkEnabled: true }, caveman: { rtkEnabled: false, cavemanEnabled: true, cavemanLevel: "full" }, ponytail: { rtkEnabled: false, ponytailEnabled: true, ponytailLevel: "full" }, all: { rtkEnabled: true, cavemanEnabled: true, cavemanLevel: "lite", ponytailEnabled: true, ponytailLevel: "ultra" } })) {
+  add(`saver/${name}`, (rows) => { const { prefix } = compatible(rows, "chat", ["ok"]); const c = compatible(rows, "claude", ["ok"]); return { settings, steps: [ask("openai", `${prefix}/m-1`, TOOLY), ask("openai", `${prefix}/m-1`, { ...TOOLY, headers: { "x-9router-token-saver": "off" } }), ask("openai", `${c.prefix}/m-1`, { ...TOOLY, stream: true })] }; });
+}
+export const HOSTS = [...new Set([...JSON.stringify(PROVIDERS).matchAll(/https:\/\/([a-zA-Z0-9.-]+[a-zA-Z0-9])/g)].map((m) => m[1]))];

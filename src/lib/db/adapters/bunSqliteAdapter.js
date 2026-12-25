@@ -4,6 +4,10 @@ import { PRAGMA_SQL } from "../schema.js";
 
 const CHECKPOINT_INTERVAL_MS = 60 * 1000;
 
+// See betterSqliteAdapter.js: take the write lock up front when the Rust
+// gateway writes to the same file.
+const SHARED = process.env.VANSROUTER_SHARED_DB === "1";
+
 export async function createBunSqliteAdapter(filePath) {
   // Dynamic import — only resolves under Bun runtime
   const { Database } = await import("bun:sqlite");
@@ -51,7 +55,7 @@ export async function createBunSqliteAdapter(filePath) {
     transaction(fn) {
       // bun:sqlite has db.transaction() API (similar to better-sqlite3)
       const tx = db.transaction(fn);
-      return tx();
+      return SHARED ? tx.immediate() : tx();
     },
     checkpoint() { try { db.exec("PRAGMA wal_checkpoint(TRUNCATE)"); } catch {} },
     close() {

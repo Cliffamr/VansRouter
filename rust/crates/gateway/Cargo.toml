@@ -1,0 +1,31 @@
+[package]
+name = "vr-gateway"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lib]
+name = "vr_gateway"
+
+[[bin]]
+name = "vansrouter"
+path = "src/main.rs"
+
+[dependencies]
+vr-core.workspace = true
+vr-translate.workspace = true
+vr-engine.workspace = true
+vr-store.workspace = true
+serde_json.workspace = true
+axum.workspace = true
+reqwest.workspace = true
+tokio.workspace = true
+tokio-util.workspace = true
+futures-util.workspace = true
+bytes.workspace = true
+url.workspace = true
+hyper-util.workspace = true
+
+[dev-dependencies]
+serde_json.workspace = true

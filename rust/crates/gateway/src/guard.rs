@@ -1,0 +1,125 @@
+//! Who is asking, and whether they may use the models: what `custom-server.js`
+//! reads from the socket, and the `/v1` part of `src/dashboardGuard.js`.
+
+use crate::{auth, log};
+use crate::state::{blocking, App};
+use axum::http::header::HeaderMap;
+use axum::http::{HeaderValue, Uri};
+use std::net::IpAddr;
+use vr_core::js::{self, J, Value};
+
+/// Headers as an object: lower-case names, repeated ones joined.
+pub fn object(headers: &HeaderMap) -> Value {
+    let mut out = serde_json::Map::new();
+    for name in headers.keys() {
+        out.insert(name.as_str().into(), get(headers, name.as_str()).into());
+    }
+    Value::Object(out)
+}
+fn get(headers: &HeaderMap, name: &str) -> String {
+    let mut all = headers.get_all(name).iter().map(crate::node::text);
+    // Node keeps the first of these.
+    if matches!(name, "authorization" | "content-type" | "host" | "user-agent") {
+        return all.next().unwrap_or_default();
+    }
+    all.collect::<Vec<_>>().join(if name == "cookie" { "; " } else { ", " })
+}
+
+/// Replaces what the client says about its address by what the socket says.
+/// Only a reverse proxy on this machine is believed.
+pub fn identify(headers: &mut HeaderMap, peer: IpAddr) {
+    let (real, chain) = (get(headers, "x-real-ip"), get(headers, "x-forwarded-for"));
+    let claimed = if real.is_empty() { js::trim(chain.split(',').next().unwrap_or_default()).to_owned() } else { real.clone() };
+    let socket = peer.to_string();
+    let believed = is_loopback(&socket) && !claimed.is_empty();
+    for name in ["x-9r-front-token", "x-9r-real-ip", "x-forwarded-for", "x-9r-via-proxy", "x-9r-peer-token"] {
+        headers.remove(name);
+    }
+    if let Ok(ip) = HeaderValue::from_str(if believed { &claimed } else { &socket }) {
+        headers.insert("x-9r-real-ip", ip);
+    }
+    if !real.is_empty() || !chain.is_empty() {
+        headers.insert("x-9r-via-proxy", HeaderValue::from_static("1"));
+    }
+}
+
+/// `isLoopbackHostname(normalizeHostname(host))`
+fn is_loopback(host: &str) -> bool {
+    let host = js::trim(host).to_lowercase();
+    let name = match host.strip_prefix('[').and_then(|h| h.split_once(']')) {
+        Some((inner, _)) if !inner.is_empty() => inner,
+        _ if host.matches(':').count() > 1 => &host,
+        _ => host.split(':').next().unwrap_or_default(),
+    };
+    matches!(name.strip_prefix("::ffff:").unwrap_or(name), "localhost" | "127.0.0.1" | "::1")
+}
+/// `isLocalRequest(request)`
+fn is_local(headers: &HeaderMap) -> bool {
+    let origin = get(headers, "origin");
+    get(headers, "x-9r-via-proxy").is_empty()
+        && is_loopback(&get(headers, "x-9r-real-ip"))
+        && (origin.is_empty() || url::Url::parse(&origin).is_ok_and(|u| is_loopback(u.host_str().unwrap_or_default())))
+}
+fn api_key(headers: &HeaderMap, uri: &Uri) -> String {
+    if let Some(key) = get(headers, "authorization").strip_prefix("Bearer ") {
+        return key.to_owned();
+    }
+    let sent = [get(headers, "x-api-key"), get(headers, "x-goog-api-key")].into_iter().find(|k| !k.is_empty());
+    let query = || url::form_urlencoded::parse(uri.query()?.as_bytes()).find(|(k, _)| k == "key").map(|(_, v)| v.into_owned());
+    sent.or_else(query).unwrap_or_default()
+}
+
+/// `canAccessPublicLlmApi(request)`. What is refused here goes to Node, which
+/// checks again, writes the log line and answers.
+pub fn may_use_models(app: &App, settings: &Value, headers: &HeaderMap, uri: &Uri) -> bool {
+    let (path, host) = (uri.path(), get(headers, "host"));
+    // `None`: only Node knows the token.
+    let Some(trusted) = auth::trusted(&app.data_dir, &object(headers)) else { return false };
+    if is_local(headers) {
+        if js::env("DEBUG_AUTH").is_some_and(|v| !v.is_empty()) {
+            log::out(&format!("[dashboardGuard] {path} public LLM allowed (local=true, host={host})"));
+        }
+        return true;
+    }
+    if trusted {
+        log::out(&format!("[dashboardGuard] {path} public LLM allowed via CLI token (host={host})"));
+        return true;
+    }
+    let key = api_key(headers, uri);
+    let known = if key.is_empty() { None } else { blocking(|| vr_store::keys::validate(&app.db, &key)).ok().flatten() };
+    if let Some(record) = known {
+        let id = js::head(record.g("id").s(), 8).into_owned();
+        log::out(&format!("[dashboardGuard] {path} public LLM allowed via API key (host={host}, keyId={id})"));
+        return true;
+    }
+    let open = settings.g("requireApiKey") != &Value::Bool(true) && settings.g("allowRemoteNoApiKey") == &Value::Bool(true);
+    if open && !key.is_empty() {
+        let masked = js::head(&key, 8);
+        log::out(&format!("[dashboardGuard] {path} public LLM blocked: API key provided but invalid (host={host}, masked={masked}...)"));
+    }
+    open
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn seen(peer: &str, sent: &[(&'static str, &'static str)]) -> (String, bool, bool) {
+        let mut h = HeaderMap::new();
+        sent.iter().for_each(|(k, v)| drop(h.append(*k, HeaderValue::from_static(v))));
+        identify(&mut h, peer.parse().unwrap());
+        (get(&h, "x-9r-real-ip"), h.contains_key("x-9r-via-proxy"), is_local(&h))
+    }
+    #[test]
+    fn only_a_local_proxy_is_believed() {
+        assert_eq!(seen("127.0.0.1", &[]), ("127.0.0.1".into(), false, true));
+        assert_eq!(seen("8.8.8.8", &[("x-real-ip", "127.0.0.1")]), ("8.8.8.8".into(), true, false));
+        assert_eq!(seen("8.8.8.8", &[("x-9r-real-ip", "127.0.0.1")]), ("8.8.8.8".into(), false, false));
+        assert_eq!(seen("127.0.0.1", &[("x-forwarded-for", " 1.2.3.4 , 5.6.7.8")]), ("1.2.3.4".into(), true, false));
+        assert_eq!(seen("127.0.0.1", &[("x-forwarded-for", "127.0.0.1")]), ("127.0.0.1".into(), true, false));
+        assert_eq!(seen("::ffff:127.0.0.1", &[]).2, true);
+        assert_eq!(seen("127.0.0.1", &[("origin", "https://evil.example")]).2, false);
+        assert_eq!(seen("127.0.0.1", &[("origin", "http://localhost:3000")]).2, true);
+        assert_eq!(seen("127.0.0.1", &[("origin", "null")]).2, false);
+    }
+}

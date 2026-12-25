@@ -88,20 +88,25 @@ fn from_openai(r: &Request, mut body: Value) -> Value {
     }
 }
 /// `translateRequest(source, target, model, body, stream, credentials, provider, …)`
-pub fn translate_request(r: &mut Request, mut body: Value) -> Value {
-    let last_role = client_last_role(&body);
-    strip_content_types(&mut body, r.strip);
-    thinking::normalize_thinking_config(&mut body);
-    concerns::ensure_tool_call_ids(&mut body);
-    concerns::fix_missing_tool_responses(&mut body);
-    concerns::ensure_fitted_tool_names(&mut body, concerns::TOOL_NAME_MAX_LENGTH);
-    let names = body.g("_toolNameMap").clone();
-    let intent = thinking::capture_thinking(&body);
-    let session = session::capture_session_id(&body, r.credentials, r.connection, r.target);
+pub fn translate_request(r: &mut Request, client: &mut Value) -> Value {
+    let last_role = client_last_role(client);
+    strip_content_types(client, r.strip);
+    thinking::normalize_thinking_config(client);
+    concerns::ensure_tool_call_ids(client);
+    concerns::fix_missing_tool_responses(client);
+    concerns::ensure_fitted_tool_names(client, concerns::TOOL_NAME_MAX_LENGTH);
+    let names = client.g("_toolNameMap").clone();
+    let intent = thinking::capture_thinking(client);
+    let session = session::capture_session_id(client, r.credentials, r.connection, r.target);
     r.credentials.set("_clientSessionId", session);
     let keep_cache = r.target == "openai" && quirk(r.provider, "preserveCacheControl").t();
 
+    let mut body = if r.source == r.target { std::mem::take(client) } else { client.clone() };
     if r.source != r.target {
+        if names.t() {
+            // How a JS `Map` looks once it is written out.
+            client.set("_toolNameMap", js::empty());
+        }
         if r.source != "openai" {
             body = to_openai(r, body, keep_cache);
         }

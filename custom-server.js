@@ -61,6 +61,27 @@ const PEER_TOKEN = crypto.randomBytes(24).toString("hex");
 process.env.VANSROUTER_PEER_TOKEN = PEER_TOKEN;
 process.env.NINEROUTER_PEER_TOKEN = PEER_TOKEN; // legacy alias
 
+// Set only by the Rust gateway (rust/), which starts this server on a loopback
+// port and has already worked out who the client is. Kept out of the
+// environment of child processes.
+const FRONT_TOKEN = process.env.VANSROUTER_FRONT_TOKEN || "";
+delete process.env.VANSROUTER_FRONT_TOKEN;
+
+if (FRONT_TOKEN) {
+  // The gateway holds this pipe open for as long as it lives.
+  process.stdin.on("error", () => {}).on("end", () => {
+    setTimeout(() => process.exit(0), 5000);
+    process.emit("SIGTERM");
+  }).resume();
+}
+
+function isFromFront(req, isLoopback) {
+  const given = Buffer.from(String(req.headers["x-9r-front-token"] || ""));
+  const expected = Buffer.from(FRONT_TOKEN);
+  return isLoopback && expected.length > 0 && given.length === expected.length
+    && crypto.timingSafeEqual(given, expected);
+}
+
 // Wrap Next standalone HTTP server: derive client IP from the TCP socket
 // (unspoofable) and strip client-supplied forwarding headers so downstream
 // rate-limiting keys on the real peer address instead of attacker-controlled XFF.
@@ -72,12 +93,16 @@ http.createServer = (...args) => {
     const socketIp = req.socket && req.socket.remoteAddress ? req.socket.remoteAddress : "";
     const xff = req.headers["x-forwarded-for"];
     const xRealIp = req.headers["x-real-ip"];
-    const viaProxy = !!(xff || xRealIp);
     const isLoopbackProxy = socketIp === "127.0.0.1" || socketIp === "::1" || socketIp === "::ffff:127.0.0.1";
+    const fromFront = isFromFront(req, isLoopbackProxy);
+    const viaProxy = fromFront ? !!req.headers["x-9r-via-proxy"] : !!(xff || xRealIp);
     // Trust forwarding headers only when the TCP peer is a local reverse proxy.
     // Direct/public sockets remain keyed by the unspoofable peer address.
     const proxyIp = xRealIp || (xff ? String(xff).split(",")[0].trim() : "");
-    const ip = isLoopbackProxy && proxyIp ? proxyIp : socketIp;
+    const ip = fromFront
+      ? String(req.headers["x-9r-real-ip"] || "")
+      : isLoopbackProxy && proxyIp ? proxyIp : socketIp;
+    delete req.headers["x-9r-front-token"];
     delete req.headers["x-9r-real-ip"];
     delete req.headers["x-forwarded-for"];
     delete req.headers["x-9r-via-proxy"];

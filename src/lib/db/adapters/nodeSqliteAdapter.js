@@ -4,6 +4,10 @@ import { PRAGMA_SQL } from "../schema.js";
 
 const CHECKPOINT_INTERVAL_MS = 60 * 1000;
 
+// See betterSqliteAdapter.js: take the write lock up front when the Rust
+// gateway writes to the same file.
+const SHARED = process.env.VANSROUTER_SHARED_DB === "1";
+
 export async function createNodeSqliteAdapter(filePath) {
   // Suppress "ExperimentalWarning: SQLite is an experimental feature" from node:sqlite.
   // Stable enough for production use as of Node 22.x (RC quality).
@@ -22,6 +26,7 @@ export async function createNodeSqliteAdapter(filePath) {
 
   db.exec(PRAGMA_SQL);
 
+  let depth = 0;
   const stmtCache = new Map();
   function prepare(sql) {
     let stmt = stmtCache.get(sql);
@@ -73,14 +78,23 @@ export async function createNodeSqliteAdapter(filePath) {
     transaction(fn) {
       // node:sqlite has no transaction wrapper. Use SAVEPOINT for nested support.
       const sp = `sp_${Math.random().toString(36).slice(2)}`;
-      db.exec(`SAVEPOINT ${sp}`);
+      const outer = SHARED && depth === 0;
+      if (outer) db.exec("BEGIN IMMEDIATE");
+      depth += 1;
       try {
-        const r = fn();
-        db.exec(`RELEASE ${sp}`);
-        return r;
-      } catch (e) {
-        try { db.exec(`ROLLBACK TO ${sp}`); db.exec(`RELEASE ${sp}`); } catch {}
-        throw e;
+        db.exec(`SAVEPOINT ${sp}`);
+        try {
+          const r = fn();
+          db.exec(`RELEASE ${sp}`);
+          if (outer) db.exec("COMMIT");
+          return r;
+        } catch (e) {
+          try { db.exec(`ROLLBACK TO ${sp}`); db.exec(`RELEASE ${sp}`); } catch {}
+          if (outer) { try { db.exec("ROLLBACK"); } catch {} }
+          throw e;
+        }
+      } finally {
+        depth -= 1;
       }
     },
     checkpoint() { try { db.exec("PRAGMA wal_checkpoint(TRUNCATE)"); } catch {} },

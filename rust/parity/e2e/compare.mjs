@@ -1,0 +1,113 @@
+// What counts as the same when Node and the gateway play the same case.
+//   node compare.mjs <work dir> [regex for case names] [regex for kinds] [max]
+// lists the differences of an earlier run, equal ones together.
+import fs from "node:fs";
+import path from "node:path";
+
+const SAME_HEADERS = ["content-type", "cache-control", "access-control-allow-origin", "access-control-allow-methods", "access-control-allow-headers", "retry-after", "x-accel-buffering", "x-vansroute-selected-connection-id", "x-request-id", "x-ratelimit-remaining-requests", "location"];
+// Set by the HTTP library, or different on purpose.
+const CALL_NOISE = ["host", "connection", "user-agent", "content-length", "accept-encoding", "accept-language", "sec-fetch-mode", "transfer-encoding", "cache-control", "pragma", "x-platform-version"];
+/** Replaces what is random or depends on the clock, keeping which is which. */
+function plain(value) {
+  const seen = new Map();
+  const mark = (kind) => (m) => { if (!seen.has(m)) seen.set(m, `<${kind}${seen.size}>`); return seen.get(m); };
+  return JSON.stringify(value, null, 1)
+    .replace(/\b(?!0{8}-)[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}(1[789]\d{11})?\b/g, mark("uuid"))
+    .replace(/"(conversationId|userEventId|userUniqueMessageId)": "[^"]*"/g, '"$1": "<id>"')
+    // Made up by the code for Node-only providers.
+    .replace(/"(project|sessionId|traceparent|x-statsig-id|x-iflow-signature)": "[^"]*"/g, '"$1": "<random>"')
+    .replace("application/json, application/json", "application/json")
+    .replace(/\b20\d\d-\d\d-\d\dT[\d:.]+Z/g, "<date>")
+    .replace(/\[\d\d:\d\d:\d\d\]/g, "[<time>]")
+    .replace(/\b(chatcmpl|msg|resp|call|toolu|fc|rs|item|gen|req|cmpl|reasoning|ocgo|ses|auto)[-_](?!mock|abc123|grep1)[A-Za-z0-9_-]{5,}/g, (m, p) => mark(p)(m))
+    .replace(/"id": "(<ms>|\d{13}|<date>)-[0-9a-z]{4,10}(-[^"]*)?"/g, '"id": "<id>$2"')
+    .replace(/\b1[789]\d{11}\b/g, "<ms>").replace(/\b1[789]\d{8}\b/g, (m) => (m === "1760000000" ? m : "<s>"))
+    .replace(/"(ttft|total|latencyMs|firstByteMs|duration\w*)": ?\d+/g, '"$1": 0')
+    .replace(/\b\d+(\.\d+)?m?s\b/g, "<n>s")
+    .replace(/127\.0\.0\.1:\d+/g, "127.0.0.1:<port>");
+}
+// Lines that differ on purpose: the gateway does not wait three seconds for a
+// token refresh that cannot work, and it ends the pending counter of a stream
+// that closed before its start, which Node leaves to a timer. The identity
+// headers of Claude Code matter to Node only.
+const KNOWN = /\[TOKEN_REFRESH\]|\[PENDING\] END \(ERROR\)|\[ClaudeHeaders\]/;
+const line = (l) => l.replace(/(SSE→JSON failed: TypeError: terminated).*/, "$1").replace(/\[(\[ProviderFailure\] .*)\] undefined$/, "$1").replace(/(Failed to parse JSON from \S+:) (?!terminated|Unexpected end of JSON input).*/, "$1 <why>");
+/** Requests that run side by side finish in any order. */
+const ordered = (list) => {
+  const key = (x) => JSON.stringify(x).replace(/\d{4}-\d\d-\d\dT[\d:.]+Z|\[\d\d:\d\d:\d\d\]|\b1[789]\d{8,11}\b|\d+ms|"(id|ttft|total)":("[^"]*"|\d+)/g, "");
+  return list.map((x) => [key(x), x]).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)).map(([, x]) => x);
+};
+/** An event stream that answers a JSON request and is cut crashes Node's route: an
+ *  empty 500, or "Invalid JSON body" for Responses clients. The gateway answers
+ *  502 and tries the next account. */
+const CRASH = /\/sseforjsonreset\/json$/;
+const reported = (r) => r.answers.every((a) => a.status === 502 && a.body.includes("Invalid SSE response for non-streaming request"));
+/** Combo members the gateway asks Node for arrive there as requests of their own. */
+const ASKED = /^combo\/(node|unknown)-member/;
+const PARALLEL = /^(combo\/(fusion|timeout)|key\/|models\/)/;
+function view(r, name) {
+  if (PARALLEL.test(name)) r = { ...r, calls: ordered(r.calls), usage: ordered(r.usage), details: ordered(r.details), log: ordered(r.log) };
+  // Whether a stream ends before or after the combo says it began is chance.
+  if (name.startsWith("combo/")) r = { ...r, log: [...r.log.filter((l) => !/\[COMBO\] Model \S+ succeeded/.test(l.line)), ...r.log.filter((l) => /\[COMBO\] Model \S+ succeeded/.test(l.line))] };
+  // The two streams reach us in no fixed order; what Node prints of an error
+  // object over several lines is left out.
+  const log = (from) => r.log.filter((l) => l.from === from && !KNOWN.test(l.line)).map((l) => line(l.line)).filter((l) => !/^(\s|\})/.test(l))
+    .filter((l) => !ASKED.test(name) || !l.includes("📥")).map((l) => (ASKED.test(name) ? l.replace(/ POST \S+ → /, " POST … → ") : l));
+  const pick = (h, keys) => Object.fromEntries(keys.filter((k) => h[k] !== undefined).map((k) => [k, h[k]]));
+  const drop = (h) => Object.fromEntries(Object.entries(h).filter(([k]) => !CALL_NOISE.includes(k)).sort());
+  return {
+    answers: r.answers.map((a) => ({ status: a.status, how: a.how, headers: pick(a.headers, SAME_HEADERS), body: a.body.split("\n") })),
+    calls: r.calls.map((c) => ({ ...c, headers: drop(c.headers) })),
+    accounts: r.accounts,
+    usage: r.usage,
+    details: r.details,
+    log: { stdout: log("stdout"), stderr: log("stderr") },
+  };
+}
+/** The kinds of result that differ, with the text to show. */
+export function differences(name, node, rust) {
+  const [a, b] = [view(node, name), view(rust, name)];
+  const kinds = CRASH.test(name) && reported(rust) ? ["calls", "usage"] : Object.keys(a);
+  return kinds.map((k) => [k, plain(a[k]), plain(b[k])]).filter(([, x, y]) => x !== y);
+}
+export function firstDifference(a, b) {
+  const [x, y] = [a.split("\n"), b.split("\n")];
+  const i = x.findIndex((l, n) => l !== y[n]);
+  const at = i < 0 ? x.length : i;
+  const cut = (l) => l.slice(Math.max(0, at - 1), at + 3).map((t) => `      ${t.slice(0, 400)}`).join("\n");
+  return `    node:\n${cut(x)}\n    rust:\n${cut(y)}`;
+}
+
+/** Changed lines only: `-` Node, `+` gateway. */
+function changes(a, b) {
+  const [x, y] = [a.split("\n"), b.split("\n")];
+  let [i, j] = [0, 0];
+  const out = [];
+  while (i < x.length || j < y.length) {
+    if (x[i] === y[j]) { i++; j++; continue; }
+    const near = (l, from, want) => { const at = l.slice(from, from + 60).indexOf(want); return at < 0 || want === undefined ? 1e9 : at; };
+    const [skipX, skipY] = [near(x, i, y[j]), near(y, j, x[i])];
+    if (skipX <= skipY && skipX < 1e9) while (skipX && x[i] !== y[j]) out.push(`- ${x[i++].trim()}`);
+    else if (skipY < 1e9) while (x[i] !== y[j]) out.push(`+ ${y[j++].trim()}`);
+    else { if (i < x.length) out.push(`- ${x[i++].trim()}`); if (j < y.length) out.push(`+ ${y[j++].trim()}`); }
+  }
+  return out;
+}
+if (process.argv[1] === import.meta.filename) {
+  const [dir, names = ".", kinds = ".", max = "30"] = process.argv.slice(2);
+  const groups = new Map();
+  for (const d of fs.readdirSync(dir)) {
+    const file = path.join(dir, d, "sides.json");
+    if (!fs.existsSync(file)) continue;
+    const { node, rust } = JSON.parse(fs.readFileSync(file, "utf8"));
+    for (const name of Object.keys(node).filter((n) => new RegExp(names).test(n))) {
+      for (const [k, a, b] of differences(name, node[name], rust[name]).filter(([k]) => new RegExp(kinds).test(k))) {
+        const text = `${k}\n${changes(a, b).slice(0, 14).map((l) => `    ${l.slice(0, 330)}`).join("\n")}`.replace(/(openai|anthropic)-compatible-[\w-]+/gi, "<provider>");
+        groups.set(text, [...(groups.get(text) || []), name]);
+      }
+    }
+  }
+  const list = [...groups].sort((a, b) => b[1].length - a[1].length);
+  console.log(`${list.length} kinds of difference`);
+  for (const [text, all] of list.slice(0, Number(max))) console.log(`\n${all.length}x ${all.slice(0, 5).join(" ")}\n  ${text}`);
+}
