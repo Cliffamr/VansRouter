@@ -208,7 +208,7 @@ export async function startMock({ hosts = [], dir }) {
     try { body = JSON.parse(raw); } catch { body = raw || null; }
     const url = new URL(req.url, "http://x");
     const h = req.headers;
-    const key = (h.authorization || "").replace(/^\S+ /, "") || ["x-api-key", "x-goog-api-key", "api-key", "x-key"].map((n) => h[n]).find(Boolean) || url.searchParams.get("key") || "";
+    const key = (h.authorization || "").replace(/^\S+ /, "") || ["x-api-key", "x-goog-api-key", "api-key", "x-key", "xi-api-key"].map((n) => h[n]).find(Boolean) || url.searchParams.get("key") || "";
     const host = secure ? h.host : "mock";
     const call = { method: req.method, host, url: req.url, headers: { ...h }, body };
     calls.push(call);

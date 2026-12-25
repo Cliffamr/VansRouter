@@ -431,4 +431,83 @@ add("images/combos-round-robin", (rows) => { builtin(rows, "openai", ["ok"]); bu
 add("images/refused", (rows) => { const m = `openai/${painter("openai")}`; builtin(rows, "openai", ["ok"]); return [...REFUSED("/v1/images/generations", { prompt: "x" }, m), draw(m, { prompt: "" }), draw("openai/gpt-5"), draw(`${aliases.idToAlias?.openai || "openai"}/${painter("openai")}`)]; });
 add("images/keys", limitedKeys("/v1/images/generations", "image", draw, "openai", painter("openai")));
 
+// Speech.
+const say = (model, more = {}, headers, query = "") => post(`/v1/audio/speech${query}`, { model, input: " Halo dunia ", ...more }, headers);
+const SPEAKERS = Object.keys(MEDIA).filter((id) => MEDIA[id].ttsConfig);
+const ofType = (id, kind) => ([...(models[aliases.idToAlias?.[id] || id] || []), ...(models[id] || [])].find((m) => (m.type || m.kind) === kind) || MEDIA[id]?.[`${kind}Config`]?.models?.[0])?.id;
+const LOCAL = { "ollama-local": { baseUrl: "http://127.0.0.1:MOCK/v1/" } };
+/** An account for every way to write model and voice. */
+function speaker(rows, id, scripts, more = {}) {
+  const m = ofType(id, "tts") || MEDIA[id]?.ttsConfig?.defaultModel || "bicara-1";
+  const all = [m, `${m}/suara`, "suara", `${m}/a/b`, "x/y/z"];
+  builtin(rows, id, scripts, { ...more, providerSpecificData: { ...LOCAL[id], enabledModels: all, ...more.providerSpecificData } });
+  return all.map((x) => `${id}/${x}`);
+}
+for (const id of [...SPEAKERS, "deepseek", "deepgram"].filter((x) => !["edge-tts", "google-tts", "local-device"].includes(x))) {
+  add(`speech/provider/${id}`, (rows) => {
+    const all = speaker(rows, id, ["ok"]);
+    return [...all.map((m) => say(m)), say(all[0], { response_format: "json", language: "Indonesia", style: "Ramah" }), say(all[1], { response_format: "pcm", style: 5, input: "Ucapkan: halo" }), say(all[0], { response_format: "wav", language: "id" }, {}, "?response_format=json")];
+  });
+}
+for (const [id, scripts] of Object.entries({
+  openai: ["short"], elevenlabs: ["small"], openrouter: ["odd", "open", "split"], gemini: ["odd", "blocked", "none"], "xiaomi-mimo": ["odd", "refused", "mp3"], minimax: ["odd", "refused", "refused2", "refused3", "badhex", "wav"], inworld: ["odd"],
+  cartesia: ["short", "wav", "ogg", "pcm", "raw"], "fish-audio": [], playht: [], "ollama-local": ["novoice", "oldmodel", "newmodel", "nomodel", "short", "wav", "raw"],
+})) for (const script of [...scripts, ...BROKEN]) add(`speech/answer/${id}/${script}`, (rows) => { const all = speaker(rows, id, [script]); return [say(all[0]), say(all[1], { response_format: "json" })]; });
+add("speech/accounts/next", (rows) => { const [m] = speaker(rows, "openai", ["e429", "e500", "ok"]); return times(3, say(m)); });
+add("speech/accounts/none-left", (rows) => { const [m] = speaker(rows, "openai", ["e429", "e500"]); return times(3, say(m)); });
+add("speech/accounts/none", () => [say(`openai/${ofType("openai", "tts") || "tts-1"}`), say("ollama-local/phonon"), say("coqui/x")]);
+add("speech/accounts/ollama", (rows) => { const all = speaker(rows, "ollama-local", ["e401"]); return times(2, say(all[1])); });
+add("speech/accounts/waited", (rows) => { const [m] = speaker(rows, "openai", ["ok"], { rateLimitedUntil: later(-5), testStatus: "unavailable", lastError: "Too fast", errorCode: 429, backoffLevel: 2 }); return [say(m)]; });
+add("speech/key-without-colon", (rows) => { const [m] = speaker(rows, "playht", ["ok"], { apiKey: "pengguna:sk-ok" }); return [say(m)]; });
+add("speech/combos", (rows) => { const [a] = speaker(rows, "openai", ["e500"]); const [, b] = speaker(rows, "cartesia", ["ok"]); combo(rows, "suara", [a, b]); return [say("suara"), say("combo/suara", { response_format: "json" })]; });
+add("speech/refused", (rows) => { const [m] = speaker(rows, "openai", ["ok"]); return [...REFUSED("/v1/audio/speech", { input: "x" }, m), say(m, { input: "" }), say(m, { input: "  " }), say(m, { input: 5 }), say(m, { input: ["a"] }), say(m, { response_format: 5, language: {} }), say("openai/gpt-5")]; });
+add("speech/keys", limitedKeys("/v1/audio/speech", "tts", say, "openai", ofType("openai", "tts") || "tts-1"));
+
+// Transcription.
+const RECORDING = "RIFF\u0001\u0002suara ✓ --\r\n-- WAVE";
+const hear = (model, fields = {}, headers = {}, file = { name: "rekaman.wav", type: "audio/wav" }) => ({ method: "POST", path: "/v1/audio/transcriptions", headers, form: [["model", model], ["file", RECORDING, file], ...Object.entries(fields)] });
+const LISTENERS = Object.keys(MEDIA).filter((id) => MEDIA[id].sttConfig);
+const listener = (id) => `${id}/${ofType(id, "stt") || "dengar-1"}`;
+const ALL_FIELDS = { language: " id ", prompt: "Rapat\r\nmingguan\n\"x\"", response_format: "verbose_json", temperature: "0.2", timestamps_granularity: "word", tag_audio_events: "true", num_speakers: " 3 ", lain: "x" };
+const HOME = { "selfhosted-stt": { baseUrl: "http://127.0.0.1:MOCK/v1/audio/transcriptions/" } };
+const ears = (rows, id, scripts, more = {}) => { builtin(rows, id, scripts, { ...more, providerSpecificData: { ...HOME[id], ...more.providerSpecificData } }); return listener(id); };
+for (const id of [...LISTENERS, "deepseek", "xiaomi-tokenplan"]) {
+  add(`transcription/provider/${id}`, (rows) => { const m = ears(rows, id, ["ok"]); return [hear(m), hear(m, ALL_FIELDS), hear(m, { response_format: "text", language: "", diarize: "true" }, {}, { name: "Lagu \"baru\".MP3" }), hear(m, { response_format: "SRT" }, {}, { name: "", type: "video/mp4" })]; });
+}
+for (const id of ["openai", "deepgram", "assemblyai", "gemini", "elevenlabs", "huggingface"]) {
+  for (const script of [...BROKEN, "odd", ...(id === "assemblyai" ? ["pollfail", "failed", "failed2", "none", "twice"] : [])]) add(`transcription/answer/${id}/${script}`, (rows) => { const m = ears(rows, id, [script]); return [hear(m), ...(id === "elevenlabs" ? ["srt", "vtt", "verbose_json"].map((f) => hear(m, { response_format: f })) : [])]; });
+}
+add("transcription/own-address", (rows) => { const m = ears(rows, "deepgram", ["ok"], { providerSpecificData: { baseUrl: " http://127.0.0.1:MOCK/v1/listen?tier=x&model=y&model=z// " } }); return [hear(m), hear(m, { language: "id ID&x" })]; });
+add("transcription/bad-address", (rows) => ["deepgram", "openai"].map((id) => hear(ears(rows, id, ["ok"], { providerSpecificData: { baseUrl: "bukan alamat" } }))));
+add("transcription/files", (rows) => { const m = ears(rows, "deepgram", ["ok"]); return ["a.mp3", "b.M4A", "c.ogg", "d.flac", "e.webm", "f.aac", "g.opus", "h.mp4", "tanpa-akhiran", "x.y.txt"].map((name) => hear(m, {}, {}, { name, type: "application/octet-stream" })).concat(hear(m, {}, {}, { name: "x.wav", type: "Audio/X-Wav; Codecs=1" }), hear(m, {}, {}, { name: "x.wav", type: "" })); });
+for (const kind of ["usual", "broken", "unusual", "text"]) add(`transcription/forms/${kind}`, (rows) => {
+  const m = ears(rows, "openai", ["ok"]);
+  const send = (raw, type = "multipart/form-data; boundary=batas") => ({ method: "POST", path: "/v1/audio/transcriptions", headers: { "content-type": type }, raw });
+  const part = (head, body) => `--batas\r\n${head}\r\n\r\n${body}\r\n`;
+  const [model, file, end] = [part('Content-Disposition: form-data; name="model"', m), part('Content-Disposition: form-data; name="file"; filename="a.wav"\r\nContent-Type: audio/wav', "suara"), "--batas--\r\n"];
+  return {
+    usual: [send(model + file + end), send(model + file + "--batas--"), send(model + file + end, 'Multipart/Form-Data; boundary="batas"'), send(model + file + end, "multipart/form-data; charset=utf-8; boundary=batas")],
+    broken: [send(model + file), send(model + file + "--batas"), send(model), send(end), send(""), send("x"),
+    send(model + file + end, "multipart/form-data"), send(model + file + end, "multipart/form-data; boundary=lain"), send(`awal\r\n${model}${file}${end}`), send(`${model}${file}${end}akhir`), send((model + file + end).replaceAll("\r\n", "\n")), send("{}", "application/json"), send("model")],
+    unusual: [send(model + model.replace(m, "lain/lain") + file + file.replace("suara", "lain") + end), send(model + part("Content-Disposition: form-data; name=file; filename=a.wav", "suara") + end), send(model + part("Content-Disposition: form-data; name=\"file\"; filename*=utf-8''r%C3%A9.wav", "suara") + end),
+    send(model + part('Content-Disposition: form-data; name="file"; filename="a.wav"\r\nContent-Transfer-Encoding: base64\r\nContent-Type: audio/wav', "c3VhcmE=") + end), send(model + part('Content-Disposition: form-data; name="file"; filename="a%22b%0D%0A.wav"', "") + end), send(part('content-disposition:form-data;name="model"', m) + file + end),
+    send(model + file + part('Content-Disposition: form-data; name="prompt"; filename="p.txt"', "dari berkas") + end), send(model + part('Content-Disposition: form-data; name="file"; filename="a.wav"', "ada batas di dalam") + end), send(file + part('Content-Disposition: form-data; name="model"', "") + end)],
+    text: [send(model + part('Content-Disposition: form-data; name="file"', "suara") + end), send(`model=${encodeURIComponent(m)}&file=x`, "application/x-www-form-urlencoded")],
+  }[kind];
+});
+add("transcription/custom-model", (rows) => {
+  rows.kv.push(["customModels", "deepgram|sendiri|stt", { providerAlias: "deepgram", id: "sendiri", type: "stt", name: "Sendiri", transport: " openai " }], ["customModels", "openai|langsung|stt", { providerAlias: "openai", id: "langsung", type: "stt", name: "L", transport: "gemini-live" }]);
+  ears(rows, "deepgram", ["ok"], { providerSpecificData: { baseUrl: "http://127.0.0.1:MOCK/v1/audio/transcriptions" } }); ears(rows, "openai", ["ok"]);
+  return [hear("deepgram/sendiri"), hear("openai/langsung")];
+});
+add("transcription/live-model", (rows) => { ears(rows, "gemini", ["ok"]); return [hear("gemini/gemini-2.5-flash-native-audio-preview-09-17")]; });
+add("transcription/huggingface-names", (rows) => { ears(rows, "huggingface", ["ok"], { providerSpecificData: { enabledModels: ["a/../b", "a//b"] } }); return [hear("huggingface/a/../b"), hear("huggingface/a//b")]; });
+add("transcription/accounts/next", (rows) => { const m = ears(rows, "openai", ["e429", "e500", "ok"]); return times(3, hear(m)); });
+add("transcription/accounts/none-left", (rows) => { const m = ears(rows, "openai", ["e429", "e500"]); return times(3, hear(m)); });
+add("transcription/accounts/none", () => [hear(listener("openai")), hear(listener("deepgram"))]);
+add("transcription/accounts/without-key", (rows) => { const m = ears(rows, "openai", ["ok"], { apiKey: "" }); return [hear(m)]; });
+add("transcription/combo", (rows) => { const m = ears(rows, "openai", ["ok"]); combo(rows, "dengar", [m]); return [hear("dengar"), hear("combo/dengar")]; });
+add("transcription/refused", (rows) => { const m = ears(rows, "openai", ["ok"]); return [hear(""), hear("tidak-ada"), hear("nowhere/m"), hear("/x"), hear("x/"), hear("openai/gpt-5"), { ...hear(m), form: [["model", m]] }, { ...hear(m), form: [["file", "x", { name: "x" }]] }, { ...hear(m), form: [["model", m], ["file", ""]] }, { ...hear(m), form: [["model", m], ["file", "", { name: "x.wav", type: "audio/wav" }]] }, get("/v1/audio/transcriptions"), { method: "OPTIONS", path: "/v1/audio/transcriptions" }]; });
+add("transcription/keys", limitedKeys("/v1/audio/transcriptions", "stt", (m, _, headers) => hear(m, {}, headers), "openai", listener("openai").slice(7)));
+
 export const HOSTS = [...new Set([...JSON.stringify([PROVIDERS, MEDIA]).matchAll(/https:\/\/([a-zA-Z0-9.-]+[a-zA-Z0-9])/g)].map((m) => m[1]))];

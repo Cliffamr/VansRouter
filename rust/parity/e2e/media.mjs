@@ -7,6 +7,9 @@ const embedding = (index) => ({ object: "embedding", index, embedding: VECTOR.ma
 export const PIXEL = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==";
 const PNG = Buffer.from(PIXEL, "base64");
 const at = (host, method = "POST", path = /./) => (r) => r.host === host && r.method === method && path.test(r.path);
+const SOUND = Buffer.concat([Buffer.from("RIFF"), Buffer.alloc(3000, 7), Buffer.from("selesai")]);
+const speaks = ({ script }) => ({ bytes: script === "short" ? SOUND.subarray(0, 90) : script === "small" ? SOUND.subarray(0, 800) : SOUND, type: { wav: "audio/x-wav", ogg: "audio/ogg; codecs=opus", pcm: "audio/pcm", raw: "application/octet-stream" }[script] || "audio/mpeg" });
+const chat = (message, more) => ({ id: "c", object: "chat.completion", choices: [{ index: 0, message: { role: "assistant", ...message } }], ...more });
 /** Pictures live on the plain HTTP side of the mock. */
 const file = (port) => `http://127.0.0.1:${port}/files/pixel.png`;
 
@@ -54,6 +57,47 @@ const ROUTES = [
       queued: { result: { responses: [{ success: false, result: { image: "x" } }, { success: true, result: { image: PIXEL } }] } },
     }[script] || { result: { image: PIXEL }, success: true, errors: [] },
   })],
+  // speech
+  [/\/v1\/audio\/speech$/, (r) => {
+    const { model, voice } = r.body || {};
+    if (r.script === "novoice" && voice !== "default") return { status: 400, json: { error: { message: `voice "${voice}" not found` } } };
+    if (r.script === "oldmodel" && model !== "phonon:kecil") return { status: 404, json: { error: `model ${model} not found` } };
+    if (r.script === "newmodel" && model !== "phonon:multilingual" && model !== "phonon:latest") return { status: 404, json: { error: `model ${model} not found` } };
+    if (r.script === "nomodel") return { status: 404, json: { error: `model ${model} not found` } };
+    return speaks(r);
+  }],
+  [/\/api\/tags$/, ({ script }) => ({ json: script === "newmodel" ? { models: [{ name: "llama3" }] } : { models: [{ name: "llama3" }, { model: "phonon:kecil" }] } })],
+  [/\/v1\/text-to-speech\//, speaks],
+  [(r) => r.body?.modalities?.includes("audio"), ({ script }) => {
+    const part = (data) => `data: ${JSON.stringify({ choices: [{ delta: { audio: { data } } }] })}\n\n`;
+    const all = { odd: ['data: {"choices":[{"delta":{"content":"x"}}]}\n\n'], open: [part("UklG"), 'data: {"choices":[{"delta":{"audio":{"data":"AAAA"}}}]}'], split: [part("UklG").slice(0, 20), `${part("UklG").slice(20)}data: rusak\n`, part("AAAA")] };
+    return { events: all[script] || [": mulai\n\n", part("UklGRg=="), part("AAAA"), 'data: {"choices":[]}\n\n', "data: [DONE]\n\n"] };
+  }],
+  [(r) => /:generateContent$/.test(r.path) && r.body?.generationConfig?.responseModalities?.includes("AUDIO"), ({ script }) => ({
+    json: { odd: { candidates: [{ finishReason: "OTHER", content: {} }] }, blocked: { promptFeedback: { blockReason: "SAFETY" } }, none: {} }[script] || { candidates: [{ content: { parts: [{ text: "x" }, { inlineData: { mimeType: "audio/L16;rate=24000", data: SOUND.toString("base64") } }] }, finishReason: "STOP" }] },
+  })],
+  [(r) => r.host === "api.xiaomimimo.com" && r.body?.audio, ({ script }) => ({
+    json: { odd: chat({ content: "x" }), refused: { error: { message: "Suara tidak dikenal" } }, mp3: chat({ audio: { data: SOUND.toString("base64"), format: "mp3" } }) }[script] || chat({ audio: { data: SOUND.toString("base64") } }),
+  })],
+  [/\/t2a_v2$/, ({ script }) => ({
+    status: script === "refused3" ? 400 : 200,
+    json: { odd: {}, refused: { base_resp: { status_code: 1004, status_msg: "login fail" } }, refused2: { baseResp: { statusCode: "7" } }, refused3: { message: "Ditolak" }, badhex: { data: { audio: "abc" } }, wav: { data: { audio: " 52494646 " }, extra_info: { audio_format: "wav" } } }[script] || { data: { audio: SOUND.toString("hex"), status: 2 }, base_resp: { status_code: 0, status_msg: "success" } },
+  })],
+  [/\/tts\/v1\/voice$/, ({ script }) => ({ json: script === "odd" ? {} : { audioContent: SOUND.toString("base64") } })],
+  [/\/tts\/bytes$|\/tts\/stream$|\/v1\/tts$/, speaks],
+  // transcription
+  [/\/audio\/transcriptions$/, ({ raw, script }) => (/name="response_format"\s+text/.test(raw) ? { bytes: Buffer.from("Halo dari rekaman ✓\n"), type: "text/plain; charset=utf-8" } : script === "odd" ? { bytes: Buffer.from("bukan json"), type: "" } : { json: { text: "Halo dari rekaman ✓", task: "transcribe" } })],
+  [/\/v1\/listen$/, ({ script }) => ({ json: script === "odd" ? { results: {} } : { results: { channels: [{ alternatives: [{ transcript: "Halo dari rekaman ✓", confidence: 0.9 }] }] } } })],
+  [/\/v2\/upload$/, ({ script }) => ({ json: script === "odd" ? {} : { upload_url: "https://cdn.assemblyai.com/upload/1" } })],
+  [(r) => /\/v2\/transcript$/.test(r.path), ({ script }) => ({ json: script === "odd" ? {} : { id: "aai-1", status: "queued" } })],
+  [/\/v2\/transcript\/aai-1$/, ({ script, n }) => ({ status: script === "pollfail" && !n ? 500 : 200, json: { failed: { status: "error", error: "Rekaman rusak" }, failed2: { status: "error" }, none: { status: "completed", text: null }, twice: { status: n ? "completed" : "processing", text: "Halo" } }[script] || { status: "completed", text: "Halo dari rekaman ✓" } })],
+  [/\/hf-inference\/models\//, ({ script }) => ({ json: script === "odd" ? { chunks: [] } : { text: "Halo dari rekaman ✓" } })],
+  [/\/v1\/speech-to-text$/, ({ raw, script }) => {
+    const extra = /\[\{"format":"(\w+)"\}\]/.exec(raw)?.[1];
+    const words = { text: "Halo dari rekaman ✓", language_code: "id", language_probability: 0.98, words: [{ text: "Halo", start: 0, end: 0.4 }] };
+    if (script === "odd") return { json: { words: "x", num_speakers: 2, additional_formats: extra ? [{ format: extra, content: "{rusak" }] : null } };
+    return { json: extra ? { ...words, additional_formats: [{ format: "txt", content: "x" }, { format: extra, content: extra === "seg_json" ? '{"segments":[{"text":"Halo"}]}' : `1\n00:00:00,000 --> 00:00:01,000\nHalo (${extra})\n` }] } : words };
+  }],
 ];
 
 /** What such a provider answers, or nothing when the request is for a chat model. */

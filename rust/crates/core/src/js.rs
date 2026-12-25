@@ -916,6 +916,10 @@ pub fn b64url(data: impl AsRef<[u8]>) -> String {
     base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(data)
 }
 
+/// Bytes written as pairs of hexadecimal digits.
+pub fn hex_decode(s: &str) -> Option<Vec<u8>> {
+    hex::decode(s).ok()
+}
 /// Turns `%41` into the byte it stands for; anything else stays.
 pub fn percent_decode(s: &str) -> Vec<u8> {
     let b = s.as_bytes();

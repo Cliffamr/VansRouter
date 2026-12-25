@@ -57,10 +57,12 @@ function view(r, name) {
   // object over several lines is left out.
   const log = (from) => r.log.filter((l) => l.from === from && !KNOWN.test(l.line)).map((l) => line(l.line)).filter((l) => !/^(\s|\})/.test(l))
     .filter((l) => !ASKED.test(name) || !l.includes("📥")).map((l) => (ASKED.test(name) ? l.replace(/ POST \S+ → /, " POST … → ") : l));
+  // For JSON one side counts, the other sends it in pieces.
+  const length = (h) => (/^audio/.test(h["content-type"]) ? { "content-length": h["content-length"] } : {});
   const pick = (h, keys) => Object.fromEntries(keys.filter((k) => h[k] !== undefined).map((k) => [k, h[k]]));
   const drop = (h) => Object.fromEntries(Object.entries(h).filter(([k]) => !CALL_NOISE.includes(k)).sort());
   return {
-    answers: r.answers.map((a) => ({ status: a.status, how: a.how, headers: pick(a.headers, SAME_HEADERS), body: a.body.split("\n") })),
+    answers: r.answers.map((a) => ({ status: a.status, how: a.how, headers: { ...pick(a.headers, SAME_HEADERS), ...length(a.headers) }, body: a.body.split("\n") })),
     calls: r.calls.map((c) => ({ ...c, headers: drop(c.headers) })),
     accounts: r.accounts,
     usage: r.usage,

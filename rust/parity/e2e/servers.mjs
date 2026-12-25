@@ -16,13 +16,19 @@ export function env(dir, port, mock) {
   };
 }
 
+const MARK = "----WebKitFormBoundaryAbCdEfGhIjKlMnOp";
+/** `[name, value]` for a text, `[name, content, { name, type }]` for a file. */
+const form = (fields) => Buffer.from([...fields.map(([name, value, file]) => `--${MARK}\r\nContent-Disposition: form-data; name="${name}"${file ? `; filename="${file.name}"` : ""}\r\n${file?.type !== undefined ? `Content-Type: ${file.type}\r\n` : ""}\r\n${value}\r\n`), `--${MARK}--\r\n`].join(""));
+const TEXTS = /^text\/|json|event-stream|^$/;
+
 export function call(port, step) {
   return new Promise((resolve) => {
-    const body = step.raw ?? (step.body === undefined ? undefined : JSON.stringify(step.body));
-    const headers = { ...step.headers, ...(body === undefined ? {} : { "content-type": "application/json", "content-length": Buffer.byteLength(body) }) };
+    const body = step.form ? form(step.form) : step.raw ?? (step.body === undefined ? undefined : JSON.stringify(step.body));
+    const type = step.form ? `multipart/form-data; boundary=${MARK}` : "application/json";
+    const headers = { ...(body === undefined ? {} : { "content-type": type, "content-length": Buffer.byteLength(body) }), ...step.headers };
     const req = http.request({ host: "127.0.0.1", port, method: step.method, path: step.path, headers, agent: false }, (res) => {
       const chunks = [];
-      const end = (how) => resolve({ status: res.statusCode, headers: res.headers, body: Buffer.concat(chunks).toString(), how });
+      const end = (how) => resolve({ status: res.statusCode, headers: res.headers, body: Buffer.concat(chunks).toString(TEXTS.test(res.headers["content-type"] || "") ? "utf8" : "base64"), how });
       res.on("data", (c) => chunks.push(c)).on("end", () => end("end")).on("error", () => end("cut")).on("aborted", () => end("cut"));
       if (step.leave > 0) setTimeout(() => { req.destroy(); end("left"); }, step.leave);
     });

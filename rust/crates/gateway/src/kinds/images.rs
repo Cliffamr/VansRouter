@@ -24,7 +24,7 @@ pub async fn one(job: &Job, body: &Value, asked: &str) -> Reply {
     let order = Order { job, kind: Kind::Image, provider: &provider, model: &model };
     // Programs on the user's own computer, without an account.
     if matches!(provider.as_str(), "sdwebui" | "comfyui") {
-        return Picture(body).ask(&order, &NULL).await.unwrap_or_else(|f| error(f.status, &f.message));
+        return Picture(body).ask(&order, &NULL).await.unwrap_or_else(Fault::reply);
     }
     order.serve(&Picture(body)).await
 }
@@ -61,6 +61,11 @@ fn form(provider: &str) -> Option<Form> {
     })
 }
 
+/// The ChatGPT login, and what this port does not know yet.
+pub fn is_in_node(provider: &str) -> bool {
+    provider == "codex" || (form(provider).is_none() && PROVIDER_MEDIA.g(provider).g("imageConfig").t())
+}
+
 /// Body of the request.
 struct Picture<'a>(&'a Value);
 impl Work for Picture<'_> {
@@ -78,9 +83,7 @@ impl Work for Picture<'_> {
             return Err(fault(up.status, format_provider_error(up.status, &text, None)));
         }
         let made = pictures(form, app, &mut up, &r, body.g("prompt")).await.map_err(|e| fault(502, e.message))?;
-        let address = url::Url::parse(&format!("http://x{}", o.job.client.target)).ok();
-        let binary = address.and_then(|u| u.query_pairs().find(|(k, _)| k == "response_format").map(|(_, v)| v == "binary"));
-        if binary == Some(true) {
+        if query(&o.job.client, "response_format") == "binary" {
             let first = made.g("data").at(0);
             let bytes = match first.g("b64_json").nes() {
                 Some(b64) => js::b64_decode(b64),
@@ -331,7 +334,7 @@ async fn cloudflare_body(app: &App, model: &str, body: &Value) -> Result<(String
     }
     let name = model.strip_prefix("@cf/black-forest-labs/");
     if matches!(name, Some("flux-2-dev" | "flux-2-klein-4b" | "flux-2-klein-9b")) {
-        let fields: Vec<(&str, String)> = fields.as_object().into_iter().flatten().map(|(k, v)| (k.as_str(), js::to_string(v))).collect();
+        let fields: Vec<_> = fields.as_object().into_iter().flatten().map(|(k, v)| (k.as_str(), Part::Text(js::to_string(v)))).collect();
         return Ok(multipart(&fields));
     }
     let mut json = js::stringify(&fields);

@@ -3,32 +3,38 @@
 //! provider wants to be asked is in the file of its endpoint.
 
 mod embeddings;
+pub mod forms;
 mod images;
+mod speech;
+mod transcribe;
+mod wire;
 
 use crate::combo::{self, strategy_of, Target};
 use crate::executor::Upstream;
-use crate::http::{self, Call, Failed, Headers, Route, SILENCE};
+use crate::http::{self, Call, Failed, Headers, Route};
 use crate::reply::Reply;
 use crate::state::{blocking, App, Client, Job, Later};
 use crate::{auth, guard, log, models, names, proxy};
 use bytes::Bytes;
+use forms::{multipart, Part, Upload};
 use std::future::Future;
 use std::sync::Arc;
-use std::time::Duration;
-use tokio::time::Instant;
 use vr_core::js::{self, J, JMut, Value, NULL};
 use vr_core::jsre;
 use vr_core::obj;
 use vr_core::tables::{self, PROVIDER_MEDIA};
-use vr_engine::error::{self, format_provider_error};
+use vr_engine::error::format_provider_error;
 use vr_store::settings::on_by_default;
 use vr_store::{connections, Db};
+use wire::*;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Kind {
     Embeddings,
     Systemone,
     Image,
+    Speech,
+    Transcribe,
 }
 impl Kind {
     /// What a path below `/v1/` asks for.
@@ -37,6 +43,8 @@ impl Kind {
             "embeddings" => Kind::Embeddings,
             "systemone" => Kind::Systemone,
             "images/generations" => Kind::Image,
+            "audio/speech" => Kind::Speech,
+            "audio/transcriptions" => Kind::Transcribe,
             _ => return None,
         })
     }
@@ -46,11 +54,17 @@ impl Kind {
             Kind::Embeddings => "EMBEDDINGS",
             Kind::Systemone => "SYSTEMONE",
             Kind::Image => "IMAGE",
+            Kind::Speech => "TTS",
+            Kind::Transcribe => "STT",
         }
     }
     /// Whether the log says why a request was refused and an account left.
     pub fn is_loud(self) -> bool {
         matches!(self, Kind::Embeddings | Kind::Systemone)
+    }
+    /// Whether the model may be the name of a combo.
+    fn has_combos(self) -> bool {
+        matches!(self, Kind::Image | Kind::Speech)
     }
     /// Its name among the things an API key may be used for, and in sentences.
     fn right(self) -> (&'static str, &'static str) {
@@ -58,16 +72,21 @@ impl Kind {
             Kind::Embeddings => ("embedding", "Embedding"),
             Kind::Systemone => ("systemone", "System One"),
             Kind::Image => ("image", "Image generation"),
+            Kind::Speech => ("tts", "TTS"),
+            Kind::Transcribe => ("stt", "STT"),
         }
     }
-    /// Providers whose part of this endpoint is not ported.
-    fn is_in_node(self, provider: &str) -> bool {
+    /// Whether the port leaves this model of a provider to Node.
+    fn is_in_node(self, db: &Db, provider: &str, model: &str) -> bool {
+        // Such providers have a made-up account.
+        let keyless = || tables::registry_entry(provider).g("noAuth").t();
         tables::node_only(provider)
-            || tables::registry_entry(provider).g("noAuth").t()
             || match self {
-                Kind::Embeddings => provider == "github",
-                Kind::Systemone => provider == "opencode-zen",
-                Kind::Image => provider == "codex",
+                Kind::Embeddings => provider == "github" || keyless(),
+                Kind::Systemone => provider == "opencode-zen" || keyless(),
+                Kind::Image => keyless() || images::is_in_node(provider),
+                Kind::Speech => speech::is_in_node(provider),
+                Kind::Transcribe => transcribe::is_in_node(db, provider, model),
             }
     }
 }
@@ -76,8 +95,8 @@ impl Kind {
 
 /// Whether this program asks the provider, with the accounts it has now.
 /// Accounts that need a token refresh are served by Node.
-fn is_ours(db: &Db, kind: Kind, provider: &str) -> vr_store::Result<bool> {
-    if kind.is_in_node(provider) {
+fn is_ours(db: &Db, kind: Kind, provider: &str, model: &str) -> vr_store::Result<bool> {
+    if kind.is_in_node(db, provider, model) {
         return Ok(false);
     }
     let all = connections::list(db, Some(tables::resolve_provider_id(provider)), Some(true))?;
@@ -87,25 +106,31 @@ fn is_ours(db: &Db, kind: Kind, provider: &str) -> vr_store::Result<bool> {
 pub fn is_served_here(app: &App, settings: &Value, kind: Kind, body: &Value) -> bool {
     let db = &*app.db;
     let ours = |name: &str| match names::find(db, name)? {
-        Some((provider, _)) => is_ours(db, kind, &provider),
+        Some((provider, model)) => is_ours(db, kind, &provider, &model),
         None => Ok(true),
     };
-    let asked = body.g("model");
-    if !body.is_object() || (asked.t() && !asked.is_string()) {
+    let is_text = |k: &str| !body.g(k).t() || body.g(k).is_string();
+    let texts: &[&str] = if kind == Kind::Speech { &["model", "input", "response_format", "language"] } else { &["model"] };
+    if !body.is_object() || !texts.iter().all(|k| is_text(k)) {
         return false;
     }
-    let placed = names::members(db, asked.s()).and_then(|combo| match combo {
-        Some(list) => Ok(strategy_of(settings, asked.s()) != "smart" && list.iter().all(|m| m.nes().is_some_and(|m| ours(m).unwrap_or(false)))),
-        None => ours(asked.s()),
+    let asked = body.g("model").s();
+    let members = if kind.has_combos() { names::members(db, asked) } else { Ok(None) };
+    let placed = members.and_then(|combo| match combo {
+        Some(list) => Ok(strategy_of(settings, asked) != "smart" && list.iter().all(|m| m.nes().is_some_and(|m| ours(m).unwrap_or(false)))),
+        None => ours(asked),
     });
     placed.unwrap_or(false)
 }
 
-pub async fn handle(app: Arc<App>, settings: Arc<Value>, client: Client, kind: Kind, body: Value) -> Reply {
+/// `file` is what came along with a form.
+pub async fn handle(app: Arc<App>, settings: Arc<Value>, client: Client, kind: Kind, body: Value, file: Option<Upload>) -> Reply {
     let job = Job { app, client, settings };
     match kind {
         Kind::Embeddings | Kind::Systemone => embeddings::handle(job, kind, body).await,
         Kind::Image => images::handle(job, body).await,
+        Kind::Speech => speech::handle(job, body).await,
+        Kind::Transcribe => transcribe::handle(job, body, file).await,
     }
 }
 
@@ -116,10 +141,10 @@ fn error(status: u16, text: &str) -> Reply {
 }
 /// The API key, the name of a model, the right to use this endpoint.
 fn admit(job: &mut Job, kind: Kind, asked: &Value) -> Result<(), Reply> {
-    let (app, settings, loud) = (job.app.clone(), job.settings.clone(), kind.is_loud());
-    guard::admit(&app, &settings, &mut job.client, loud)?;
+    let (app, settings) = (job.app.clone(), job.settings.clone());
+    guard::admit(&app, &settings, &mut job.client, kind.is_loud())?;
     if !asked.t() {
-        if loud {
+        if kind.is_loud() {
             log::warn(kind.tag(), "Missing model");
         }
         return Err(error(400, "Missing model"));
@@ -128,7 +153,7 @@ fn admit(job: &mut Job, kind: Kind, asked: &Value) -> Result<(), Reply> {
     if auth::kind_allowed(&job.client.key, right) {
         return Ok(());
     }
-    if loud {
+    if kind.is_loud() || kind == Kind::Transcribe {
         log::warn("AUTH", format!("{name} kind not allowed for API key"));
     }
     Err(error(403, &format!("{name} requests are not allowed for this API key")))
@@ -139,11 +164,11 @@ fn missing(kind: Kind, field: &str) -> Reply {
     }
     error(400, &format!("Missing required field: {field}"))
 }
-fn admit_provider(job: &Job, provider: &str, loud: bool) -> Result<(), Reply> {
+fn admit_provider(job: &Job, kind: Kind, provider: &str) -> Result<(), Reply> {
     if blocking(|| auth::provider_allowed(&job.app.db, &job.client.key, provider)) {
         return Ok(());
     }
-    if loud {
+    if kind.is_loud() || kind == Kind::Transcribe {
         log::warn("AUTH", log::with(&format!("Provider \"{provider}\" not allowed for API key"), &obj! { "provider": provider }));
     }
     Err(error(403, &format!("Provider \"{provider}\" is not allowed for this API key")))
@@ -158,7 +183,7 @@ async fn resolve(job: &Job, kind: Kind, asked: &str) -> Result<(String, String),
         }
         return Err(error(400, "Invalid model format"));
     };
-    admit_provider(job, &provider, loud)?;
+    admit_provider(job, kind, &provider)?;
     let name = format!("{provider}/{model}");
     let mut candidates = vec![name.as_str()];
     if loud && model.starts_with(&format!("{provider}/")) {
@@ -178,6 +203,10 @@ async fn resolve(job: &Job, kind: Kind, asked: &str) -> Result<(String, String),
         let data = obj! { "model": name.as_str(), "candidates": Value::from(candidates.clone()) };
         log::warn(tag, log::with("Model not in available models list", &data));
     }
+    if kind == Kind::Transcribe {
+        log::warn(tag, log::with("Model not in available models list", &obj! { "model": shown }));
+        return Err(error(404, &format!("Model \"{shown}\" is not available.")));
+    }
     Err(error(404, &format!("Model \"{shown}\" is not available. Only models listed in /v1/models can be used.")))
 }
 
@@ -189,6 +218,7 @@ async fn over_models(job: Job, kind: Kind, body: Value, asked: &str) -> Reply {
         Box::pin(async move {
             match kind {
                 Kind::Image => images::one(&job, &body, &name).await,
+                Kind::Speech => speech::one(&job, &body, &name).await,
                 _ => unreachable!("no combos for {kind:?}"),
             }
         })
@@ -223,6 +253,11 @@ trait Work: Sync {
 struct Fault {
     status: u16,
     message: String,
+}
+impl Fault {
+    fn reply(self) -> Reply {
+        error(self.status, &self.message)
+    }
 }
 fn fault(status: u16, message: impl Into<String>) -> Fault {
     Fault { status, message: message.into() }
@@ -259,6 +294,10 @@ impl Order<'_> {
             }
             if !account.t() {
                 let Some(f) = last else {
+                    if self.kind == Kind::Speech && provider == "ollama-local" {
+                        // Runs on the user's own computer, without a key.
+                        return work.ask(self, &NULL).await.unwrap_or_else(Fault::reply);
+                    }
                     let text = format!("No credentials for provider: {provider}");
                     if loud {
                         log::error("AUTH", &text);
@@ -283,7 +322,9 @@ impl Order<'_> {
             }
             let f = match work.ask(self, &account).await {
                 Ok(reply) => {
-                    if let Err(e) = blocking(|| auth::clear_error(&app.db, &id, &account, self.model)) {
+                    // Speech leaves an account the way it is.
+                    let known = matches!(self.kind, Kind::Speech | Kind::Transcribe);
+                    if !known && let Err(e) = blocking(|| auth::clear_error(&app.db, &id, &account, self.model)) {
                         log::error("AUTH", format!("database: {e}"));
                     }
                     return reply;
@@ -300,7 +341,7 @@ impl Order<'_> {
                 app.failed(provider, f.status, &f.message, &id, &bucket);
             }
             if !next {
-                return error(f.status, &f.message);
+                return f.reply();
             }
             if loud {
                 log::warn("AUTH", format!("Account {who} unavailable ({}), trying fallback", f.status));
@@ -320,89 +361,9 @@ impl Order<'_> {
     }
 }
 
-// ── talking to providers ────────────────────────────────────────────────────
-
-/// `fetch(url, …)`: directly, or through the proxy of the environment.
-async fn send(app: &App, call: Call<'_>) -> Result<Upstream, Failed> {
-    let url = call.url.to_owned();
-    match tokio::time::timeout(SILENCE, app.http.fetch(call)).await {
-        Ok(answer) => Ok(Upstream::new(answer?, &url)),
-        Err(_) => Err(Failed { message: "fetch failed".into(), cause: Some("UND_ERR_HEADERS_TIMEOUT: Headers Timeout Error".into()) }),
-    }
-}
-async fn post(app: &App, url: &str, headers: Headers, body: &Value) -> Result<Upstream, Failed> {
-    send(app, Call::post(url, headers, text(body), &Route::default())).await
-}
-fn text(body: &Value) -> Bytes {
-    js::to_utf8(&js::stringify(body)).into_owned().into()
-}
-/// `fetch(url)` with an address out of somebody's answer.
-async fn get(app: &App, url: Option<&Value>, headers: Headers) -> Result<Upstream, Failed> {
-    let url = match url {
-        None => return Err(Failed::new("Cannot read properties of undefined (reading 'toString')")),
-        Some(Value::Null) => return Err(Failed::new("Cannot read properties of null (reading 'toString')")),
-        Some(url) => js::to_string(url),
-    };
-    send(app, Call::get(&url, headers, &Route::default())).await
-}
-/// Asks again and again until `end` finds an answer or a failure.
-async fn poll(app: &App, who: &str, url: Option<&Value>, headers: &Headers, end: impl Fn(&Value) -> Option<Result<(), String>> + Send) -> Result<Value, Failed> {
-    let until = Instant::now() + Duration::from_secs(120);
-    while Instant::now() < until {
-        tokio::time::sleep(Duration::from_millis(1500)).await;
-        let mut up = get(app, url, headers.clone()).await?;
-        if !up.ok() {
-            return Err(Failed::new(format!("{who} status {}", up.status)));
-        }
-        let state = up.json().await?;
-        if let Some(end) = end(&state) {
-            return end.map(|()| state).map_err(Failed::new);
-        }
-    }
-    Err(Failed::new(format!("{who} polling timeout")))
-}
-
-const JSON: (&str, &str) = ("content-type", "application/json");
-/// Headers in the order of `list`; those of `config` replace earlier ones, as in
-/// `{ ...headers, ...config.headers }`.
-fn headers(list: &[(&str, &str)], config: &Value) -> Headers {
-    let mut out: Headers = list.iter().map(|(k, v)| ((*k).to_owned(), (*v).to_owned())).collect();
-    for (k, v) in config.g("headers").as_object().into_iter().flatten() {
-        http::set(&mut out, k, js::to_string(v));
-    }
-    out
-}
-fn bearer(token: &str) -> String {
-    format!("Bearer {token}")
-}
-/// `credentials.apiKey || credentials.accessToken`
-fn token(account: &Value) -> &str {
-    account.g("apiKey").nes().unwrap_or(account.g("accessToken").s())
-}
-/// `parseUpstreamError(response)`: what a provider says went wrong.
-async fn upstream_error(up: &mut Upstream) -> String {
-    let text = up.text().await.unwrap_or_default();
-    let json = js::parse(&text).unwrap_or_default();
-    let message = [json.g("error").g("message"), json.g("message"), json.g("error")].into_iter().find(|v| v.t());
-    let message = message.map_or(text, |m| m.as_str().map_or_else(|| js::stringify(m), str::to_owned));
-    match error::default_message(up.status) {
-        _ if !message.is_empty() => message,
-        Some(known) => known.to_owned(),
-        None => format!("Upstream error: {}", up.status),
-    }
-}
-fn network_error(e: &Failed) -> Fault {
-    fault(502, format_provider_error(502, &e.message, e.cause.as_deref()))
-}
-
-/// `multipart/form-data` as a browser writes it: its content type and body.
-fn multipart(fields: &[(&str, String)]) -> (String, Bytes) {
-    let mark = format!("----formdata-vansrouter-{}", js::random_hex(12));
-    let mut out = String::new();
-    for (name, value) in fields {
-        let value = jsre!(r"\r?\n|\r").replace_all(value, "\r\n");
-        out.push_str(&format!("--{mark}\r\nContent-Disposition: form-data; name=\"{name}\"\r\n\r\n{value}\r\n"));
-    }
-    out.push_str(&format!("--{mark}--\r\n"));
-    (format!("multipart/form-data; boundary={mark}"), js::to_utf8(&out).into_owned().into())
+/// A field of the address, `""` when it is missing.
+fn query(client: &Client, name: &str) -> String {
+    let address = url::Url::parse(&format!("http://x{}", client.target)).ok();
+    let found = address.as_ref().and_then(|u| u.query_pairs().find(|(k, _)| k == name));
+    found.map_or(String::new(), |(_, v)| v.into_owned())
 }

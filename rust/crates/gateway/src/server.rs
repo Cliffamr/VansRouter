@@ -3,7 +3,7 @@
 use crate::node::Node;
 use crate::reply::{Body as Content, Chunks, Reply};
 use crate::state::{blocking, App, Client};
-use crate::kinds::{self, Kind};
+use crate::kinds::{self, forms, Kind};
 use crate::{chat, dashboard, guard, log, models};
 use axum::body::{Body, Bytes};
 use axum::extract::{ConnectInfo, Request, State};
@@ -203,16 +203,38 @@ async fn talk(app: Arc<App>, request: Request) -> Response {
     run(client.gone.clone(), chat::handle(app, settings, client, body)).await
 }
 
+/// Recordings and other bodies that are not JSON are read here up to this
+/// size. Larger ones, and those of unknown size, go to Node.
+const MAX_FILE: u64 = 100 * 1024 * 1024;
+
 async fn order(app: Arc<App>, request: Request, kind: Kind) -> Response {
     let Some(settings) = settings_for(&app, &request) else { return app.node.forward(request).await };
+    let takes_files = kind == Kind::Transcribe;
+    if takes_files {
+        let size = request.headers().get(header::CONTENT_LENGTH).and_then(|v| v.to_str().ok()?.parse::<u64>().ok());
+        if size.is_none_or(|n| n > MAX_FILE) || js::env("NINEROUTER_PROXY_CLIENT_MAX_BODY_SIZE").is_some() {
+            return app.node.forward(request).await;
+        }
+    }
     let (parts, body) = request.into_parts();
-    let (bytes, body) = match read_json(&parts, body).await {
-        Ok(body) => body,
-        Err((refusal, _)) => {
-            if kind.is_loud() {
-                log::warn(kind.tag(), "Invalid JSON body");
+    let (bytes, body, file) = if takes_files {
+        let Ok(Some(bytes)) = read(&parts, body, f64::INFINITY).await else {
+            return Reply::error(400, "Invalid multipart form data", &vec![]).into_response(CancellationToken::new());
+        };
+        let kind = parts.headers.get(header::CONTENT_TYPE).and_then(|v| v.to_str().ok()).unwrap_or("");
+        let Some((form, file)) = forms::parse(kind, &bytes) else {
+            return app.node.forward(Request::from_parts(parts, bytes.into())).await;
+        };
+        (bytes, form, file)
+    } else {
+        match read_json(&parts, body).await {
+            Ok((bytes, body)) => (bytes, body, None),
+            Err((refusal, _)) => {
+                if kind.is_loud() {
+                    log::warn(kind.tag(), "Invalid JSON body");
+                }
+                return refusal.into_response(CancellationToken::new());
             }
-            return refusal.into_response(CancellationToken::new());
         }
     };
     crate::http::use_settings(&settings);
@@ -220,7 +242,7 @@ async fn order(app: Arc<App>, request: Request, kind: Kind) -> Response {
         return app.node.forward(Request::from_parts(parts, bytes.into())).await;
     }
     let client = client_of(&parts, bytes.len());
-    run(client.gone.clone(), kinds::handle(app, settings, client, kind, body)).await
+    run(client.gone.clone(), kinds::handle(app, settings, client, kind, body, file)).await
 }
 
 // ── answers ─────────────────────────────────────────────────────────────────
