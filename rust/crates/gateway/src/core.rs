@@ -10,7 +10,7 @@ use crate::pump::{self, Pump};
 use crate::reply::{forwarded, Body, Reply};
 use crate::state::{blocking, short, App, Client};
 use crate::trace::{Detail, Trace};
-use crate::{auth, log, media, tokens, vertex};
+use crate::{auth, codex, log, media, tokens, vertex};
 use std::sync::Arc;
 use std::time::Duration;
 use tokio_util::sync::CancellationToken;
@@ -48,13 +48,15 @@ pub struct Failure {
     pub message: String,
     /// The stream closed before anything useful came.
     pub early_eof: bool,
+    /// When the provider says the account can be used again.
+    pub until: Option<i64>,
     pub reply: Reply,
 }
 pub type Outcome = Result<Reply, Failure>;
 
 fn fail(status: u16, message: impl Into<String>, extra: &Headers) -> Failure {
     let message = message.into();
-    Failure { status, reply: Reply::error(status, &message, extra), message, early_eof: false }
+    Failure { status, reply: Reply::error(status, &message, extra), message, early_eof: false, until: None }
 }
 fn aborted() -> Failure {
     fail(499, "Request aborted", &vec![])
@@ -319,7 +321,7 @@ async fn prepare(a: &mut Ask<'_>, source: &'static str) -> Prepared {
             log::debug(tag, || format!("{level} | {format}"));
         }
     }
-    if provider == "nvidia" {
+    if matches!(provider, "kimchi" | "nvidia") {
         let names: Vec<Value> = sent.g("tools").arr().iter().map(|t| js::or(t.g("function").g("name"), t.g("name"))).filter(|n| !js::trim(n.s()).is_empty()).cloned().collect();
         inject::tool_protocol_prompt(&mut sent, format, &names);
         log::debug("TOOLPROTO", || format!("{provider}/{model} | {format}"));
@@ -565,7 +567,14 @@ pub async fn run(mut a: Ask<'_>) -> Outcome {
     let status = response.status;
     if !response.ok() {
         let text = read(&mut response, a.cancel).await?.unwrap_or_default();
-        let message = if text.is_empty() { format!("HTTP {status}") } else { text };
+        let used_up = if codex::serves(provider) { codex::used_up(status, &text) } else { None };
+        let until = used_up.as_ref().map(|(_, until)| *until);
+        let message = match text {
+            _ if used_up.is_some() => used_up.map(|(why, _)| why).unwrap_or_default(),
+            text if provider == "opencode-zen" => crate::kinds::wire::message_of(status, text),
+            text if text.is_empty() => format!("HTTP {status}"),
+            text => text,
+        };
         let refused = matches!(status, 401 | 403) && !tables::provider(provider).g("noAuth").t();
         let again = if refused { once_more(&a, &request).await } else { None };
         let Some(again) = again else {
@@ -575,7 +584,7 @@ pub async fn run(mut a: Ask<'_>) -> Outcome {
             log::red(&format!("[ERROR] {shown}"));
             let policy = fallback::check(status as f64, &message.as_str().into(), 0.0, "").content_filter == Some(true);
             log::gateway_error(error::log_class(status, &message, policy), provider, model, &message, status, &connection);
-            return Err(fail(status, shown, &forwarded(&response.headers)));
+            return Err(Failure { until, ..fail(status, shown, &forwarded(&response.headers)) });
         };
         response = again;
     }

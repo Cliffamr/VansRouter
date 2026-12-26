@@ -1,6 +1,8 @@
 // The requests that are sent to both servers. Each case brings its own rows
 // (nodes, accounts, combos, keys), which are removed again afterwards.
 import fs from "node:fs";
+import { MODELS as DEVIN } from "./devin.mjs";
+import { programs } from "./opencode.mjs";
 import { FRAMED, PRIVATE, serviceAccount, userAccount } from "./cloud.mjs";
 import { CLI, dashboard } from "./dashboard.mjs";
 import { PIXEL } from "./media.mjs";
@@ -879,6 +881,7 @@ add("before/far", () => ["/v1/messages", "/v1beta/models"].flatMap((p) => [befor
 add("before/open", () => ({ settings: { allowRemoteNoApiKey: true }, steps: ["/v1/messages", "/v1beta/models/x"].map((p) => before(p, FAR)) }));
 add("models/root", (rows) => { builtin(rows, "deepseek", ["ok"]); return [get("/v1"), get("/v1/v1"), get("/api/v1"), get("/v1/"), get("/v1?x=1"), { method: "POST", path: "/v1", body: {} }]; });
 
+programs({ add, account, builtin, combo, ask, clients: CLIENTS, devin: DEVIN });
 dashboard({ add, account, builtin, compatible, combo, key, get, post, later, FAR, models, REGISTRY });
 signIn({ add, account, combo, key, get, post, FAR, CLI });
 link({ add, account, get, post, later, FAR });

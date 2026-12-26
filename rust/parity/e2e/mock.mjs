@@ -52,6 +52,7 @@ const FAILS = {
   e502: [502, "Bad gateway", "server_error"],
   e503: [503, "The engine is currently overloaded, please try again later", "overloaded_error"],
   e529: [529, "Overloaded", "overloaded_error"],
+  busy429: [429, "The model is overloaded right now", "rate_limit_error"],
   policy: [400, "Your request was rejected as a result of our safety system (content_policy_violation).", "invalid_request_error", "content_policy_violation"],
 };
 
@@ -241,7 +242,7 @@ export async function startMock({ hosts = [], dir }) {
     if (special && !/^sk-/.test(key)) script = "ok";
     const n = counts.get(key) || 0;
     counts.set(key, n + 1);
-    const turns = { flaky: ["e500", "ok"], flaky2: ["e503", "e503", "ok"], ratelimited: ["e429", "ok"], early: ["cut0", "ok"], early2: ["cut0", "cut0", "ok"], expired: ["e401", "ok"], emptythenok: ["empty", "ok"] }[script];
+    const turns = { flaky: ["e500", "ok"], flaky2: ["e503", "e503", "ok"], ratelimited: ["e429", "ok"], early: ["cut0", "ok"], early2: ["cut0", "cut0", "ok"], expired: ["e401", "ok"], emptythenok: ["empty", "ok"], busy: ["busy429", "busy429", "ok"], hectic: ["ssebusy", "ok"] }[script];
     if (turns) script = turns[Math.min(n, turns.length - 1)];
     const name = signed?.format || formatOf(path);
     const format = FORMATS[name];
@@ -252,6 +253,13 @@ export async function startMock({ hosts = [], dir }) {
     if (FAILS[script]) {
       const f = FAILS[script];
       return send(res, f[0], format.error(f), { ...head, ...(f[4] || {}) });
+    }
+    // What the backend of ChatGPT says when a plan is used up, and how it says inside an answer that it is busy.
+    const plan = { usedup: { resets_at: Math.floor(Date.now() / 1000) + 600 }, usedupin: { resets_in_seconds: 90_000 }, usedupold: { resets_at: 5 } }[script];
+    if (plan) return send(res, 429, { error: { type: "usage_limit_reached", message: "The usage limit has been reached", plan_type: "plus", ...plan } });
+    if (/^sse(busy|full|fullcode)$/.test(script)) {
+      const [code, message] = { ssebusy: ["server_is_overloaded", "Our servers are currently overloaded."], ssefull: ["x", "Selected model is at capacity. Please try a different model."], ssefullcode: ["model_at_capacity", ""] }[script];
+      return stream(res, name, [...format.stream(SAYS.ok, model).slice(0, 2), named({ type: "response.failed", response: { id: "resp_mock", status: "failed", error: { code, message } } })], head);
     }
     if (script === "html") return send(res, 502, "<html><head><title>502 Bad Gateway</title></head><body><h1>502</h1></body></html>", { "content-type": "text/html" });
     if (script === "plain") return send(res, 500, "upstream exploded", { "content-type": "text/plain" });
@@ -362,5 +370,5 @@ function certificate(dir, hosts) {
   }
   return { ca: f("ca.pem"), pair: { key: fs.readFileSync(f("leaf.key")), cert: fs.readFileSync(f("leaf.pem")) } };
 }
-export const SCRIPTS = { says: Object.keys(SAYS), fails: Object.keys(FAILS) };
+export const SCRIPTS = { says: Object.keys(SAYS), fails: Object.keys(FAILS).filter((name) => name !== "busy429") };
 void net;

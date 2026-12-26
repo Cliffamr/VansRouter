@@ -71,13 +71,16 @@ pub fn token(account: &Value) -> &str {
 /// `parseUpstreamError(response)`: what a provider says went wrong.
 pub async fn upstream_error(up: &mut Upstream) -> String {
     let text = up.text().await.unwrap_or_default();
+    message_of(up.status, text)
+}
+pub fn message_of(status: u16, text: String) -> String {
     let json = js::parse(&text).unwrap_or_default();
     let message = [json.g("error").g("message"), json.g("message"), json.g("error")].into_iter().find(|v| v.t());
     let message = message.map_or(text, |m| m.as_str().map_or_else(|| js::stringify(m), str::to_owned));
-    match error::default_message(up.status) {
+    match error::default_message(status) {
         _ if !message.is_empty() => message,
         Some(known) => known.to_owned(),
-        None => format!("Upstream error: {}", up.status),
+        None => format!("Upstream error: {status}"),
     }
 }
 pub(super) fn network_error(e: &Failed) -> Fault {

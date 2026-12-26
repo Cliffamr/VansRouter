@@ -24,7 +24,7 @@ const LIST_TTL_MS: i64 = 15_000;
 const ALLOWED_TTL_MS: i64 = 30_000;
 const FETCHED_TTL_MS: i64 = 300_000;
 /// `OPENCODE_FREE_MODEL_IDS`
-const OPENCODE_FREE: [&str; 7] = [
+pub const OPENCODE_FREE: [&str; 7] = [
     "beam-free",
     "mimo-v2.6-flash-free",
     "nemotron-3.5-super-vl-free",

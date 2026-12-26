@@ -222,7 +222,7 @@ pub fn is_speech(to: &Target, body: &Value) -> bool {
     wants_sound() || speaks()
 }
 pub fn is_speech_ours(app: &App) -> bool {
-    chat::is_ours(&app.db, PROVIDER).unwrap_or(false)
+    chat::is_ours(&app.db, PROVIDER, "").unwrap_or(false)
 }
 fn refuse(status: u16, message: &str) -> Reply {
     Reply::plain(status, &obj! { "error": obj! { "message": message } })

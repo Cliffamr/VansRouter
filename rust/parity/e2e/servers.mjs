@@ -14,7 +14,7 @@ export function env(dir, port, mock) {
     ...keep, HOME: dir, DATA_DIR: dir, DATA_DIR_ALLOW_TEMP: "1", PORT: String(port), HOSTNAME: "127.0.0.1", TZ: "Asia/Jakarta", NODE_ENV: "production",
     JWT_SECRET: "e2e-secret-e2e-secret-e2e-secret", API_KEY_SECRET: "e2e-key-secret", LOG_LEVEL: process.env.E2E_LOG || "INFO",
     HTTPS_PROXY: `http://127.0.0.1:${mock.port}`, NO_PROXY: "127.0.0.1,localhost", NODE_EXTRA_CA_CERTS: mock.ca,
-    FETCH_CONNECT_TIMEOUT_MS: "3000", GEMINI_NATIVE_TTS_FETCH_TIMEOUT_MS: "1500", ...surroundings(mock.port),
+    FETCH_CONNECT_TIMEOUT_MS: "3000", GEMINI_NATIVE_TTS_FETCH_TIMEOUT_MS: "1500", VANSROUTER_NODE_PROVIDERS: "", DEVIN_API_KEY: "kunci-devin", DEVIN_CLI_TIMEOUT_MS: "1500", ...surroundings(mock.port),
     NODE_OPTIONS: `--import=${new URL("tunnel.mjs", import.meta.url).href}`,
   };
 }

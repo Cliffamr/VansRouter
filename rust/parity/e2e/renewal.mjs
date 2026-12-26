@@ -5,10 +5,10 @@
 // and the script of the key it hands out.
 
 export const PORTAL = "portal.nousresearch.com";
-const PLACES = { "gitlab.com/oauth/token": "form", "auth.x.ai/oauth2/token": "form", "auth.x.ai/v2/token": "form", "auth.kimi.com/api/oauth/token": "form", [`${PORTAL}/api/oauth/token`]: "form", "api.cline.bot/api/v1/auth/refresh": "cline" };
+const PLACES = { "gitlab.com/oauth/token": "form", "auth.x.ai/oauth2/token": "form", "auth.x.ai/v2/token": "form", "auth.kimi.com/api/oauth/token": "form", [`${PORTAL}/api/oauth/token`]: "form", "api.cline.bot/api/v1/auth/refresh": "cline", "auth.openai.com/oauth/token": "json" };
 const FAILS = {
   bad: [400, { error: "invalid_grant", error_description: "Refresh token has been used" }], request: [400, { error: "invalid_request" }],
-  e401: [401, { error: "unauthorized" }], e500: [500, "gangguan"], empty: [200, {}], text: [200, "bukan json"], null: [200, "null"], html: [502, "<html></html>"],
+  e401: [401, { error: "unauthorized" }], e500: [500, "gangguan"], reused: [401, { error: { code: "refresh_token_reused", message: "Your refresh token was already used" } }], coded: [403, { error_code: "refresh_token_expired", message: "habis" }], empty: [200, {}], text: [200, "bukan json"], null: [200, "null"], html: [502, "<html></html>"],
 };
 const tokens = (how, key, next) => ({
   access_token: key, ...(how === "kept" ? {} : { refresh_token: next }), ...(how === "endless" ? {} : { expires_in: { brief: 200, words: "3600", zero: 0 }[how] ?? 3600 }),
@@ -44,7 +44,7 @@ export function renewed({ method, host, url, raw, body, headers }) {
 export function renewals({ add, account, ask, later, times, combo, film, poll, embed, compatible }) {
   let n = 0;
   const person = (how, script, more = {}) => ({ authType: "oauth", apiKey: undefined, accessToken: `sk-${script}-lama`, refreshToken: `rt-${how}-${script}-${more.tail ? `${more.tail}-` : ""}${++n}`, expiresAt: later(60), email: "saya@contoh.id", ...more, tail: undefined });
-  const MODELS = { xai: "xai/grok-4", gitlab: "gitlab/duo", cline: "cline/anthropic/claude-sonnet-4.5", clinepass: "clinepass/glm-5.2", kimi: "kimi/kimi-k2.5", "kimi-coding": "kimi-coding/kimi-k2.5", nous: "nous/hermes-4" };
+  const MODELS = { xai: "xai/grok-4", gitlab: "gitlab/duo", cline: "cline/anthropic/claude-sonnet-4.5", clinepass: "clinepass/glm-5.2", kimi: "kimi/kimi-k2.5", "kimi-coding": "kimi-coding/kimi-k2.5", nous: "nous/hermes-4", codex: "cx/gpt-6-astra" };
   const one = (name, id, make, steps) => add(`renewal/${name}`, (rows) => { rows.connections.push(account(id, "", make())); return steps ? steps(MODELS[id], rows) : [ask("openai", MODELS[id]), ask("openai", MODELS[id], { stream: true })]; });
   for (const id of Object.keys(MODELS)) {
     for (const how of ["ok", "kept", "endless", "brief", "words", "zero", "id", "seconds", "bare", ...Object.keys(FAILS), "gone"]) one(`${id}/${how}`, id, () => person(how, "ok"));
@@ -58,6 +58,8 @@ export function renewals({ add, account, ask, later, times, combo, film, poll, e
     one(`${id}/other-clients`, id, () => person("ok", "tools"), (m) => ["claude", "responses"].map((c) => ask(c, m, { stream: true, size: "rich" })));
   }
   for (const how of ["nokey", "gone", "text", "noname"]) one(`nous/agent-key/${how}`, "nous", () => person("ok", "ok", { tail: how }));
+  // Tokens of ChatGPT are also renewed when that was long ago.
+  for (const [name, more] of Object.entries({ lately: { lastRefreshAt: later(-3600) }, "long-ago": { lastRefreshAt: later(-9 * 86400) }, own: { providerSpecificData: { lastRefreshAt: later(-60) } }, seconds: { lastRefresh: 1.7e9 } })) one(`codex/renewed/${name}`, "codex", () => person("id", "ok", { expiresAt: later(86400), ...more }));
   // Times as numbers, and what else an account can say about its end.
   for (const [name, more] of Object.entries({ seconds: { expiresAt: 1e9 }, ms: { expiresAt: 1.6e12 }, words: { expiresAt: "besok" }, empty: { expiresAt: "" }, before: { lastRefreshAt: later(-9000) }, device: { providerSpecificData: { deviceId: " alat-1 " } }, key: { apiKey: "sk-tools-kunci" } })) one(`times/${name}`, "kimi", () => person("ok", "ok", more));
   one("own-app/gitlab", "gitlab", () => person("ok", "ok", { providerSpecificData: { clientId: "app-1", clientSecret: "rahasia-app" } }));

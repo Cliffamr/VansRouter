@@ -5,10 +5,10 @@ use crate::http::{self, Call, Redirects, Failed, Headers, Http, Route};
 use crate::kinds::wire;
 use crate::reply::Chunks;
 use crate::state::App;
-use crate::{aws, log, tokens, vertex};
+use crate::{aws, codex, devin, log, opencode, tokens, vertex};
 use bytes::Bytes;
 use std::collections::VecDeque;
-use std::sync::Arc;
+use std::sync::{Arc, LazyLock};
 use std::time::Duration;
 use tokio_util::sync::CancellationToken;
 use vr_core::js::{self, J, JMut, Value};
@@ -26,12 +26,21 @@ const VERSION: &str = env!("CARGO_PKG_VERSION");
 /// Providers whose requests the Node side still makes: they have their own
 /// protocol or sign-in there, or present themselves as another program.
 const IN_NODE: &[&str] = &[
-    "kimchi", "codex", "github", "kiro", "cursor", "cu", "qoder", "gemini-cli", "grok-cli", "gcli", "gb", "iflow", "qwen",
-    "devin-cli", "minimax-code", "minimax-code-global", "grok-web", "perplexity-web", "muse-spark-web", "commandcode",
-    "opencode-go", "opencode-zen", "ocz", "mmf", "zc",
+    "github", "kiro", "cursor", "cu", "qoder", "gemini-cli", "grok-cli", "gcli", "gb", "iflow", "qwen",
+    "minimax-code", "minimax-code-global", "grok-web", "perplexity-web", "muse-spark-web", "commandcode",
+    "mmf", "zc",
 ];
+/// Providers that are left to Node by choice: `VANSROUTER_NODE_PROVIDERS`, names
+/// with commas between them. Codex is among them unless the list is given.
+static LEFT_TO_NODE: LazyLock<Vec<String>> = LazyLock::new(|| {
+    let given = js::env("VANSROUTER_NODE_PROVIDERS").unwrap_or_else(|| "codex".into());
+    given.split(',').map(|name| js::trim(name).to_owned()).filter(|name| !name.is_empty()).collect()
+});
 /// Whether this program can talk to the provider itself.
 pub fn is_native(provider: &str) -> bool {
+    if LEFT_TO_NODE.iter().any(|name| name == provider) {
+        return false;
+    }
     if is_openai_compatible(provider) || is_anthropic_compatible(provider) {
         return true;
     }
@@ -42,6 +51,9 @@ pub fn is_native(provider: &str) -> bool {
 pub fn can_sign_in(provider: &str, account: &Value) -> bool {
     if vertex::serves(provider) {
         return vertex::is_readable(account);
+    }
+    if !opencode::can_sign_in(provider, account) {
+        return false;
     }
     let profile = bedrock::serves(provider) && account.g("providerSpecificData").g("profile").t();
     (!profile || aws::is_readable()) && tokens::can_renew(provider, account)
@@ -210,6 +222,24 @@ fn set_auth(h: &mut Headers, spec: &Value, token: &str) {
     }
 }
 
+/// `applyAuth(headers, desc, credentials)` with the hooks of the entry.
+pub fn apply_auth(h: &mut Headers, auth: &Value, credentials: &Value) {
+    let hooks = [auth.g("hooks"), auth.g("apiKey").g("hooks"), auth.g("oauth").g("hooks")];
+    for name in hooks.into_iter().find(|v| v.t()).unwrap_or(&js::NULL).arr() {
+        hook(name.s(), h, credentials);
+    }
+    if auth.g("combined").t() {
+        set_auth(h, auth, token_of(credentials));
+    } else if let Some(key) = credentials.g("apiKey").nes() {
+        set_auth(h, auth.g("apiKey"), key);
+    } else if let Some(token) = credentials.g("accessToken").nes() {
+        set_auth(h, auth.g("oauth"), token);
+    }
+    if auth.g("anthropicVersion").t() && http::get(h, "anthropic-version").is_none() {
+        http::set(h, "anthropic-version", ANTHROPIC_VERSION);
+    }
+}
+
 pub fn build_headers(provider: &str, model: &str, stream: bool, credentials: &Value) -> Headers {
     let c = config(provider);
     let mut h: Headers = vec![("Content-Type".into(), "application/json".into())];
@@ -251,20 +281,7 @@ pub fn build_headers(provider: &str, model: &str, stream: bool, credentials: &Va
     };
     let own = tables::provider(provider).g("auth");
     let auth = if rt.g("auth").t() { rt.g("auth") } else if own.t() { own } else { &fallback };
-    let hooks = [auth.g("hooks"), auth.g("apiKey").g("hooks"), auth.g("oauth").g("hooks")];
-    for name in hooks.into_iter().find(|v| v.t()).unwrap_or(&js::NULL).arr() {
-        hook(name.s(), &mut h, credentials);
-    }
-    if auth.g("combined").t() {
-        set_auth(&mut h, auth, token_of(credentials));
-    } else if let Some(key) = credentials.g("apiKey").nes() {
-        set_auth(&mut h, auth.g("apiKey"), key);
-    } else if let Some(token) = credentials.g("accessToken").nes() {
-        set_auth(&mut h, auth.g("oauth"), token);
-    }
-    if auth.g("anthropicVersion").t() && http::get(&h, "anthropic-version").is_none() {
-        http::set(&mut h, "anthropic-version", ANTHROPIC_VERSION);
-    }
+    apply_auth(&mut h, auth, credentials);
 
     let client_beta = credentials.g("rawHeaders").g("anthropic-beta").s();
     if !client_beta.is_empty() && (provider == "anthropic" || (compatible && model.starts_with("claude-"))) {
@@ -362,7 +379,7 @@ fn json_schema_fallback(provider: &str, body: &mut Sending) {
     body.set("response_format", obj! { "type": "json_object" });
 }
 /// `injectReasoningContent`: some servers want the field on every assistant turn.
-fn reasoning_content(provider: &str, model: &str, body: &mut Sending) {
+pub fn reasoning_content(provider: &str, model: &str, body: &mut Sending) {
     if body.g("thinking").g("type") == "disabled" {
         return;
     }
@@ -423,12 +440,15 @@ fn thinking_budget(provider: &str, model: &str, body: &mut Value) {
 /// The request on its way to the provider. The JS version changes the client's
 /// request itself until a step makes a copy; what the client's request looks
 /// like by then goes into the records.
-struct Sending {
+pub struct Sending {
     body: Value,
     /// The client's request, once it is no longer the one that is sent.
     seen: Option<Value>,
 }
 impl Sending {
+    pub fn of(body: Value) -> Self {
+        Sending { body, seen: None }
+    }
     /// To be changed without the client's request changing too.
     fn part(&mut self) -> &mut Value {
         self.seen.get_or_insert_with(|| self.body.clone());
@@ -448,7 +468,7 @@ impl std::ops::DerefMut for Sending {
 }
 /// `transformRequest(model, body, stream, credentials)`
 fn transform(provider: &str, model: &str, body: Value, stream: bool, url: &str, credentials: &Value) -> Sending {
-    let mut body = Sending { body, seen: None };
+    let mut body = Sending::of(body);
     if provider == "azure" {
         return body;
     }
@@ -487,22 +507,40 @@ pub struct Upstream {
     pub status: u16,
     pub headers: reqwest::header::HeaderMap,
     head: VecDeque<Bytes>,
-    rest: Option<reqwest::Response>,
+    rest: Option<Rest>,
     /// How reading ended, if not with the end of the answer.
     broken: Option<Failed>,
     url: String,
     /// Bedrock streams binary frames; whoever reads them here gets events.
     frames: Option<Frames>,
 }
+enum Rest {
+    Answer(reqwest::Response),
+    /// What a program on this machine says.
+    Events(tokio::sync::mpsc::Receiver<Bytes>),
+}
 impl Upstream {
     pub fn new(r: reqwest::Response, url: &str) -> Self {
-        Upstream { status: r.status().as_u16(), headers: r.headers().clone(), head: VecDeque::new(), rest: Some(r), broken: None, url: url.to_owned(), frames: None }
+        Upstream { status: r.status().as_u16(), headers: r.headers().clone(), head: VecDeque::new(), rest: Some(Rest::Answer(r)), broken: None, url: url.to_owned(), frames: None }
+    }
+    pub fn of_events(events: tokio::sync::mpsc::Receiver<Bytes>, url: &str) -> Self {
+        let mut headers = reqwest::header::HeaderMap::new();
+        headers.insert(reqwest::header::CONTENT_TYPE, reqwest::header::HeaderValue::from_static("text/event-stream"));
+        Upstream { status: 200, headers, head: VecDeque::new(), rest: Some(Rest::Events(events)), broken: None, url: url.to_owned(), frames: None }
     }
     pub fn ok(&self) -> bool {
         (200..300).contains(&self.status)
     }
     pub fn header(&self, name: &str) -> &str {
         self.headers.get(name).and_then(|v| v.to_str().ok()).unwrap_or("")
+    }
+    /// Something else in place of what the provider said.
+    pub fn replaced(mut self, status: u16, json: &Value) -> Self {
+        self.headers.clear();
+        self.headers.insert(reqwest::header::CONTENT_TYPE, reqwest::header::HeaderValue::from_static("application/json"));
+        self.head = VecDeque::from([Bytes::from(js::stringify(json))]);
+        (self.status, self.rest, self.broken) = (status, None, None);
+        self
     }
     /// Puts bytes back in front of what is still unread.
     pub fn unread(&mut self, chunk: Bytes) {
@@ -533,7 +571,10 @@ impl Upstream {
         }
     }
     async fn receive(&mut self) -> Result<Option<Bytes>, Failed> {
-        if let Some(r) = &mut self.rest {
+        if let Some(Rest::Events(events)) = &mut self.rest {
+            return Ok(events.recv().await);
+        }
+        if let Some(Rest::Answer(r)) = &mut self.rest {
             let ended = |cause| Some(Failed { message: "terminated".into(), cause });
             match tokio::time::timeout(http::SILENCE, r.chunk()).await {
                 Ok(Ok(Some(c))) => return Ok(Some(c)),
@@ -609,9 +650,25 @@ pub async fn ready(app: &App, r: &Request<'_>, cancel: &CancellationToken) -> Re
             ready = vertex::ready(app, r) => Ok(ready?),
         };
     }
-    let url = build_url(r.provider, r.model, r.stream, r.credentials)?;
-    let Sending { body, seen } = transform(r.provider, r.model, r.body.clone(), r.stream, &url, r.credentials);
-    let headers = build_headers(r.provider, r.model, r.stream, r.credentials);
+    if devin::serves(r.provider) {
+        return Ok(devin::ready(r));
+    }
+    let (url, sending, headers);
+    if opencode::serves(r.provider) {
+        (url, headers) = (opencode::url(r), opencode::headers(r));
+        sending = opencode::transform(r);
+    } else if codex::serves(r.provider) {
+        let made = tokio::select! {
+            () = cancel.cancelled() => return Err(Thrown::Aborted),
+            made = codex::prepare(app, r) => made,
+        };
+        (url, headers, sending) = (made.url, made.headers, made.sending);
+    } else {
+        url = build_url(r.provider, r.model, r.stream, r.credentials)?;
+        sending = transform(r.provider, r.model, r.body.clone(), r.stream, &url, r.credentials);
+        headers = build_headers(r.provider, r.model, r.stream, r.credentials);
+    }
+    let Sending { body, seen } = sending;
     let text = wire::text(&body);
     let body = Arc::new(body);
     Ok(Ready { seen: seen.map_or_else(|| body.clone(), Arc::new), body, url, headers, text })
@@ -635,14 +692,14 @@ pub fn connect_timeout(provider: &str) -> Duration {
     let env = || js::env("FETCH_CONNECT_TIMEOUT_MS").and_then(|v| js::parse_int(&v)).filter(|n| *n > 0.0).map(|n| n as u64);
     Duration::from_millis(own.or_else(env).unwrap_or(CONNECT_TIMEOUT_MS))
 }
-async fn pause(ms: u64, cancel: &CancellationToken) -> Result<(), Thrown> {
+pub async fn pause(ms: u64, cancel: &CancellationToken) -> Result<(), Thrown> {
     tokio::select! {
         () = cancel.cancelled() => Err(Thrown::Aborted),
         () = tokio::time::sleep(Duration::from_millis(ms)) => Ok(()),
     }
 }
 
-async fn send(http: &Http, r: &Request<'_>, ready: &Ready, cancel: &CancellationToken) -> Result<Upstream, Thrown> {
+pub async fn send(http: &Http, r: &Request<'_>, ready: &Ready, cancel: &CancellationToken) -> Result<Upstream, Thrown> {
     let (limit, retries) = (connect_timeout(r.provider), config(r.provider).g("retry"));
     let (mut tried, mut fresh) = (0, false);
     loop {
@@ -705,9 +762,38 @@ async fn transient_error(up: &mut Upstream) -> Option<String> {
     hit
 }
 
+/// OpenCode Zen says so when it is too busy; that passes within seconds.
+async fn patiently(app: &App, r: &Request<'_>, ready: &Ready, cancel: &CancellationToken) -> Result<Upstream, Thrown> {
+    const MOST: u32 = 8;
+    for n in 1.. {
+        let mut up = send(&app.http, r, ready, cancel).await?;
+        if r.provider != "opencode-zen" || up.status != 429 || n == MOST {
+            return Ok(up);
+        }
+        let Ok(text) = up.bytes().await else { return Ok(up) };
+        let busy = jsre!("overloaded", "i").test(&decode(&text));
+        up.unread(text.into());
+        if !busy {
+            return Ok(up);
+        }
+        log::debug("RETRY", || format!("OpenCode overloaded, retry {n}/{}", MOST - 1));
+        pause(u64::from(800 * n).min(4000) + (js::random() * 250.0) as u64, cancel).await?;
+    }
+    unreachable!()
+}
+
 pub async fn execute(app: &App, r: &Request<'_>, ready: &Ready, cancel: &CancellationToken) -> Result<Upstream, Thrown> {
     if bedrock::serves(r.provider) || vertex::serves(r.provider) {
         return once(app, r, ready, cancel).await;
+    }
+    if devin::serves(r.provider) {
+        return Ok(devin::execute(r));
+    }
+    if opencode::serves(r.provider) {
+        return patiently(app, r, ready, cancel).await;
+    }
+    if codex::serves(r.provider) {
+        return codex::execute(app, r, ready, cancel).await;
     }
     let most = match r.accounts {
         5.. => 1,
@@ -725,5 +811,16 @@ pub async fn execute(app: &App, r: &Request<'_>, ready: &Ready, cancel: &Cancell
         log::warn("RETRY", format!("{} | transient body error \"{}\" — retry {attempt}/{most}", r.provider.to_uppercase(), hit));
         drop(up);
         pause(1500, cancel).await?;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn leaves_codex_to_node_unless_told_otherwise() {
+        assert!(!is_native("codex") && !is_native("cursor") && !is_native("claude"));
+        assert!(is_native("opencode-go") && is_native("kimchi") && is_native("deepseek"));
     }
 }

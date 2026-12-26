@@ -9,7 +9,7 @@ use crate::names::{find, members};
 use crate::reply::{forwarded_from, Reply};
 use crate::combo::{self, strategy_of, Target};
 use crate::state::{blocking, App, Client, Job, Later};
-use crate::{auth, executor, guard, log, models, proxy, semaphore, tokens};
+use crate::{auth, devin, executor, guard, log, models, opencode, proxy, semaphore, tokens};
 use std::sync::Arc;
 use std::time::Duration;
 use vr_core::js::{self, J, JMut, Value};
@@ -25,10 +25,12 @@ const MAX_WAIT_MS: i64 = 30_000;
 // ── who serves it ───────────────────────────────────────────────────────────
 
 /// Whether this program talks to the provider, with the accounts it has now.
-/// Accounts that need a token refresh are served by Node.
-pub fn is_ours(db: &Db, provider: &str) -> Result<bool> {
-    if !executor::is_native(provider) || tables::registry_entry(provider).g("noAuth").t() {
+pub fn is_ours(db: &Db, provider: &str, model: &str) -> Result<bool> {
+    if !executor::is_native(provider) || opencode::is_free(provider, model) {
         return Ok(false);
+    }
+    if tables::registry_entry(provider).g("noAuth").t() {
+        return Ok(devin::serves(provider) && !auth::has_proxies(db, provider)?);
     }
     let all = connections::list(db, Some(tables::resolve_provider_id(provider)), Some(true))?;
     Ok(all.iter().all(|c| executor::can_sign_in(provider, c)))
@@ -52,7 +54,7 @@ fn placed(db: &Db, settings: &Value, model: &str, depth: u32) -> Result<bool> {
         return if limited && !all { Err("combo for Node".into()) } else { Ok(any) };
     }
     match find(db, model)? {
-        Some((provider, _)) => is_ours(db, &provider),
+        Some((provider, model)) => is_ours(db, &provider, &model),
         None => Err("unknown name".into()),
     }
 }
@@ -147,7 +149,7 @@ fn one(job: &Arc<Job>, body: Arc<Value>, model: String, target: Target) -> Later
 async fn single(job: Arc<Job>, body: Arc<Value>, asked: &str, target: Target) -> Reply {
     let (app, client, settings) = (&*job.app, &job.client, &*job.settings);
     let found = blocking(|| match find(&app.db, asked)? {
-        Some((p, m)) => Ok::<_, String>((is_ours(&app.db, &p)?, Some((p, m)), None)),
+        Some((p, m)) => Ok::<_, String>((is_ours(&app.db, &p, &m)?, Some((p, m)), None)),
         None => Ok((true, None, members(&app.db, asked)?)),
     });
     let (provider, model) = match found {
@@ -290,7 +292,7 @@ async fn attempts(job: &Job, body: Arc<Value>, to: Route<'_>, target: Target) ->
         let ask = Ask { app, client, settings, provider, model, body: request, credentials, accounts, proxy_hash: &bucket, cancel };
         let outcome = core::run(ask).await;
         drop(permit);
-        let Failure { status, message, early_eof, reply } = match outcome {
+        let Failure { status, message, early_eof, until, reply } = match outcome {
             Ok(reply) => return reply.selected(&id),
             Err(f) => f,
         };
@@ -303,6 +305,15 @@ async fn attempts(job: &Job, body: Arc<Value>, to: Route<'_>, target: Target) ->
             log::warn("STREAM", format!("{name} closed stream before useful content — retrying once (attempt {early_ends})"));
             continue;
         }
+        let exhausted = fallback::is_kimchi_exhausted(provider, &message);
+        if exhausted {
+            let label = if account.is_empty() { &id } else { &account };
+            let update = fallback::kimchi_exhausted_update();
+            match blocking(|| connections::update(&app.db, &id, &update)) {
+                Ok(_) => log::warn("AUTH", format!("Kimchi quota exhausted: deactivated {label} until {}", update.g("rateLimitedUntil").s())),
+                Err(e) => log::error("AUTH", format!("Failed to deactivate Kimchi account on quota exhausted: {e}")),
+            }
+        }
         if status == 429 && fallback::is_daily_quota(provider, &message) {
             let label = if account.is_empty() { &id } else { &account };
             match blocking(|| connections::update(&app.db, &id, &fallback::daily_lock_update(model))) {
@@ -310,12 +321,17 @@ async fn attempts(job: &Job, body: Arc<Value>, to: Route<'_>, target: Target) ->
                 Err(e) => log::error("AUTH", format!("Failed to lock model on daily quota exhaustion: {e}")),
             }
         }
-        let marked = blocking(|| auth::mark_unavailable(&app.db, &id, status, &message.as_str().into(), provider, model, true));
+        let marked = blocking(|| match until {
+            Some(until) => auth::mark_until(&app.db, &id, status, &message, provider, model, until),
+            None => auth::mark_unavailable(&app.db, &id, status, &message.as_str().into(), provider, model, true),
+        });
         let next = marked.unwrap_or_else(|e| {
             log::error("AUTH", format!("database: {e}"));
             false
         });
-        app.failed(provider, status, &message, &id, &bucket);
+        if !exhausted {
+            app.failed(provider, status, &message, &id, &bucket);
+        }
         if !next {
             return reply.selected(&id);
         }

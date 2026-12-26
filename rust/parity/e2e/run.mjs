@@ -11,6 +11,7 @@ import { DatabaseSync } from "node:sqlite";
 import { cases, HOSTS } from "./cases.mjs";
 import { differences, firstDifference } from "./compare.mjs";
 import { CLI } from "./dashboard.mjs";
+import { install } from "./devin.mjs";
 import { startMock } from "./mock.mjs";
 import { furnish, kept } from "./profiles.mjs";
 import { api, arg, call, start, wait } from "./servers.mjs";
@@ -165,6 +166,7 @@ if (!fs.existsSync(path.join(work, "base/db/data.sqlite"))) {
   db.exec("PRAGMA wal_checkpoint(TRUNCATE)");
   db.close();
   furnish(path.join(work, "base"));
+  install(path.join(work, "base"));
 }
 const sides = {};
 for (const side of ["node", "rust"]) {

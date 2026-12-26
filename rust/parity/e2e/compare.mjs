@@ -5,6 +5,7 @@ import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { settle } from "./linking.mjs";
+import { honest } from "./opencode.mjs";
 import { level } from "./profiles.mjs";
 import { known, tidy } from "./sign-in.mjs";
 
@@ -57,7 +58,7 @@ function unclocked(answer) {
 // opens after five failures in 30 s; if after fewer, it still counts those of the
 // cases before, and how many fall into that time depends on the speed.
 const KNOWN = /\[TOKEN_REFRESH\] (Retry \d|Attempt \d|All \d retry)|\[PENDING\] END \(ERROR\)|\[ClaudeHeaders\]|Bedrock stream read failed: This operation was aborted|failed to pipe response|circuit breaker opened after [1-4] failures/;
-const line = (l) => l.replace(/(proactively \{"provider":"[\w-]+","expiresIn":)-?\d+/, "$1<n>").replace(/( ct=\S+.* cl=)(\d+|\?)$/, "$1<n>").replace(/(SSE→JSON failed: TypeError: terminated).*/, "$1").replace(/\[(\[ProviderFailure\] .*)\] undefined$/, "$1").replace(/(Failed to parse JSON from \S+:) (?!terminated|Unexpected end of JSON input).*/, "$1 <why>");
+const line = (l) => l.replace(/(bin=)\S+?\/(node|rust)\//, "$1<home>/").replace("OpenCode free lane overloaded", "OpenCode overloaded").replace(/(proactively \{"provider":"[\w-]+","expiresIn":)-?\d+/, "$1<n>").replace(/( ct=\S+.* cl=)(\d+|\?)$/, "$1<n>").replace(/(SSE→JSON failed: TypeError: terminated).*/, "$1").replace(/\[(\[ProviderFailure\] .*)\] undefined$/, "$1").replace(/(Failed to parse JSON from \S+:) (?!terminated|Unexpected end of JSON input).*/, "$1 <why>");
 /** Requests that run side by side finish in any order. */
 const ordered = (list) => {
   const key = (x) => JSON.stringify(x).replace(/\d{4}-\d\d-\d\dT[\d:.]+Z|\[\d\d:\d\d:\d\d\]|\b1[789]\d{8,11}\b|\d+ms|"(id|ttft|total)":("[^"]*"|\d+)/g, "");
@@ -80,6 +81,8 @@ const BETTER = [
   [/^dashboard\/quota\/codex-new$/, (r) => r.answers.every((a) => a.status === 200 && a.body.includes("dari@token.id")), ["by", "log"]],
   // Node stumbles over an address that is not there.
   [/^dashboard\/sign-in\/oidc\/noplace$/, (r) => r.answers.filter((a) => JSON.stringify([a.headers, a.body]).replaceAll("%20", " ").includes("The OpenID service names no token endpoint")).length === 2, ["calls", "records", "log", "by"]],
+  // Node takes the address for "compact" from the request before.
+  [/^program\/codex\/compact$/, (r) => r.calls.length === 3 && r.calls.every((c) => c.url === "/backend-api/codex/responses/compact"), ["usage", "accounts"]],
   // Node leaves the old end of a token with the new one.
   [/^renewal\/video\/refused(-still)?$/, (r) => r.accounts.every((a) => a.data.expiresIn === 3600), ["answers", "calls", "usage", "log"]],
   [/^search\/own-address\/moved-inside$/, (r) => r.answers[0].status === 502 && r.answers[0].body.includes("Blocked URL: private IP") && r.calls.length === 1, ["usage"]],
@@ -107,7 +110,7 @@ function view(r, name) {
   if (/^renewal\/nous\//.test(name)) r = { ...r, accounts: r.accounts.map(unpicked) };
   if (PARALLEL.test(name)) r = { ...r, calls: ordered(r.calls), usage: ordered(r.usage), details: ordered(r.details), log: ordered(r.log) };
   // Whether a stream ends before or after the combo says it began is chance.
-  if (/^(combo\/|gemini\/names)/.test(name)) r = { ...r, log: [...r.log.filter((l) => !/\[COMBO\] Model \S+ succeeded/.test(l.line)), ...r.log.filter((l) => /\[COMBO\] Model \S+ succeeded/.test(l.line))] };
+  if (/^(combo\/|gemini\/names|program\/[\w-]+\/combo)/.test(name)) r = { ...r, log: [...r.log.filter((l) => !/\[COMBO\] Model \S+ succeeded/.test(l.line)), ...r.log.filter((l) => /\[COMBO\] Model \S+ succeeded/.test(l.line))] };
   // The two streams reach us in no fixed order; what Node prints of an error
   // object over several lines is left out.
   const log = (from) => r.log.filter((l) => l.from === from && !KNOWN.test(l.line)).map((l) => line(l.line)).filter((l) => !/^(\s|\})/.test(l))
@@ -132,6 +135,7 @@ function view(r, name) {
 /** The kinds of result that differ, with the text to show. */
 export function differences(name, node, rust) {
   if (node.calls.some(FORMLESS)) rust = { ...rust, calls: rust.calls.map((c, i) => (node.calls[i] && FORMLESS(node.calls[i]) && /^multipart/.test(c.headers["content-type"]) ? { ...c, body: node.calls[i].body, headers: { ...c.headers, "content-type": node.calls[i].headers["content-type"] } } : c)) };
+  [node, rust] = honest(node, rust);
   const [a, b] = [view(node, name), view(rust, name)];
   const kinds = BETTER.find(([cases, good]) => cases.test(name) && good(rust))?.[2] || Object.keys(a);
   return kinds.map((k) => [k, plain(a[k]), plain(b[k])]).filter(([, x, y]) => x !== y);

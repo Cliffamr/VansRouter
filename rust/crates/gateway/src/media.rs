@@ -105,7 +105,7 @@ fn image_type(b: &[u8]) -> Option<&'static str> {
         None
     }
 }
-async fn fetch_image(http: &Http, link: &str) -> Option<(&'static str, String)> {
+pub async fn fetch_image(http: &Http, link: &str) -> Option<(&'static str, String)> {
     let url = url::Url::parse(link).ok()?;
     if BLOCKED_HOSTS.contains(&url.host_str()?.trim_matches(['[', ']']).to_lowercase().as_str()) {
         return None;

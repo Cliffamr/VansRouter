@@ -107,6 +107,7 @@ pub async fn renew(app: &App, provider: &str, account: &Value) -> Value {
         "cline" | "clinepass" => app.renewals.once("cline", old, cline(app, old)).await,
         "kimi" | "kimi-coding" => app.renewals.once("kimi", old, kimi(app, old, account)).await,
         "nous" => app.renewals.once("nous", old, nous(app, old)).await,
+        "codex" => app.renewals.once("codex", old, codex(app, old)).await,
         _ => {
             let Some(url) = tables::provider(provider).g("refreshUrl").nes() else {
                 log::warn(TAG, format!("No refresh URL configured for provider: {provider}"));
@@ -159,6 +160,41 @@ async fn plain(app: &App, provider: &str, url: &str, old: &str, account: &Value)
 }
 
 /// `validateOAuthEndpoint(url)`: only addresses of xAI itself.
+/// `refreshCodexToken(refreshToken)`. A spent token used again ends the session.
+async fn codex(app: &App, old: &str) -> Value {
+    let config = tables::provider("codex");
+    let ask = async {
+        let body = obj! { "client_id": config.g("clientId").clone(), "grant_type": "refresh_token", "refresh_token": old };
+        let headers = wire::headers(&[("content-type", "application/json"), ACCEPT], &NULL);
+        let mut up = post(app, config.g("tokenUrl").s(), headers, js::stringify(&body)).await?;
+        if !up.ok() {
+            let text = up.text().await?;
+            let said = js::parse(&text).unwrap_or_default();
+            let code = js::or(js::or(said.g("error").g("code"), said.g("error")), js::or(said.g("error_code"), &"".into())).clone();
+            let more = js::or(js::or(said.g("error_description"), said.g("message")), &text.as_str().into()).clone();
+            let all = format!("{} {}", js::to_string(&code), js::to_string(&more)).to_lowercase();
+            let lost = ["refresh_token_expired", "refresh_token_reused", "refresh_token_invalidated", "invalid_grant"].iter().any(|m| all.contains(m));
+            if lost {
+                log::error(TAG, log::with("Codex refresh token already used or invalid. Re-auth required.", &obj! { "status": up.status, "code": code.clone() }));
+                return Ok(obj! { "error": "unrecoverable_refresh_error", "code": code });
+            }
+            log::error(TAG, log::with("Failed to refresh Codex token", &obj! { "status": up.status, "error": text, "code": code, "permanent": false }));
+            return Ok(Value::Null);
+        }
+        let tokens = tokens_of(&mut up).await?;
+        let mut said = obj! { "hasNewAccessToken": tokens.g("access_token").t(), "hasNewRefreshToken": tokens.g("refresh_token").t(), "hasIdToken": tokens.g("id_token").t() };
+        said.set_opt("expiresIn", tokens.opt("expires_in").cloned());
+        log::info(TAG, log::with("Successfully refreshed Codex token", &said));
+        let mut out = usual(&tokens, old);
+        out.set_opt("idToken", tokens.opt("id_token").cloned());
+        Ok::<_, Failed>(out)
+    };
+    ask.await.unwrap_or_else(|e| {
+        log::error(TAG, format!("Network error refreshing Codex token: {}", e.message));
+        Value::Null
+    })
+}
+
 fn is_xai(url: &str) -> bool {
     url::Url::parse(url).is_ok_and(|u| u.scheme() == "https" && u.host_str().is_some_and(|h| h == "x.ai" || h.ends_with(".x.ai")))
 }
@@ -328,11 +364,16 @@ pub async fn check(app: &App, provider: &str, mut account: Value) -> Value {
         }
     }
     let lead = tables::registry_entry(provider).g("oauth").g("refreshLeadMs").num().unwrap_or(LEAD_MS);
-    let is_due = time_ms(account.g("expiresAt")).is_some_and(|ends| ends - (js::now_ms() as f64) < lead);
+    let mut is_due = time_ms(account.g("expiresAt")).is_some_and(|ends| ends - (js::now_ms() as f64) < lead);
+    if let Some(most) = tables::registry_entry(provider).g("oauth").g("maxRefreshAgeMs").num().filter(|_| account.g("refreshToken").t()) {
+        let last = [account.g("lastRefreshAt"), account.g("lastRefresh"), account.g("providerSpecificData").g("lastRefreshAt")];
+        let last = last.into_iter().find(|v| !v.is_null()).and_then(time_ms);
+        is_due |= last.is_none_or(|at| js::now_ms() as f64 - at >= most);
+    }
     if !is_due {
         return account;
     }
-    let left = js::date_value(account.g("expiresAt")).map_or(Value::Null, |ends| js::n(js::round((ends - js::now_ms()) as f64 / 1000.0)));
+    let left = Some(account.g("expiresAt")).filter(|v| v.t()).and_then(js::date_value).map_or(Value::Null, |ends| js::n(js::round((ends - js::now_ms()) as f64 / 1000.0)));
     log::info(TAG, log::with("Refreshing provider credentials proactively", &obj! {
         "provider": provider, "expiresIn": left, "refreshLeadMs": js::n(lead), "lastRefreshAt": js::or(account.g("lastRefreshAt"), &NULL).clone()
     }));
@@ -385,7 +426,7 @@ pub fn keep(app: &App, id: &str, new: &Value) {
 
 /// Whether a refused request is asked again with a new token.
 pub fn is_worth_it(provider: &str, account: &Value) -> bool {
-    matches!(provider, "cline" | "clinepass" | "kimi" | "kimi-coding") && account.g("refreshToken").t()
+    matches!(provider, "cline" | "clinepass" | "kimi" | "kimi-coding" | "codex") && account.g("refreshToken").t()
 }
 /// `executor.refreshCredentials(credentials)`, up to three times.
 pub async fn replace(app: &App, provider: &str, account: &Value) -> Value {
@@ -404,7 +445,9 @@ pub async fn replace(app: &App, provider: &str, account: &Value) -> Value {
             }
             match replace_once(app, provider, old, account).await {
                 Ok(Some(new)) => {
-                    log::info("TOKEN", format!("{provider} refreshed"));
+                    if provider != "codex" {
+                        log::info("TOKEN", format!("{provider} refreshed"));
+                    }
                     return new;
                 }
                 Ok(None) => {}
@@ -416,6 +459,11 @@ pub async fn replace(app: &App, provider: &str, account: &Value) -> Value {
     }).await
 }
 async fn replace_once(app: &App, provider: &str, old: &str, account: &Value) -> Result<Option<Value>, Failed> {
+    if provider == "codex" {
+        let new = app.renewals.once("codex", old, codex(app, old)).await;
+        // An account that is lost needs no other attempt.
+        return Ok(Some(new).filter(|new| !new.is_null()));
+    }
     let is_cline = provider.starts_with("cline");
     let mut up = if is_cline { ask_cline(app, old).await? } else { ask_kimi(app, old, account).await? };
     if !up.ok() {

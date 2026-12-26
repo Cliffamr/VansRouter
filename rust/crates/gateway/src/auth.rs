@@ -11,7 +11,7 @@ use std::path::Path;
 use std::sync::{Arc, Mutex, PoisonError};
 use vr_core::js::{self, J, JMut, Value};
 use vr_core::obj;
-use vr_core::tables::{is_anthropic_compatible, is_openai_compatible, provider_alias, resolve_provider_id};
+use vr_core::tables::{is_anthropic_compatible, is_openai_compatible, provider_alias, registry_entry, resolve_provider_id};
 use vr_engine::error::classify429;
 use vr_engine::fallback as fb;
 use vr_store::{connections, nodes, settings, Db, Result};
@@ -47,6 +47,12 @@ fn used_at(c: &Value) -> f64 {
     js::date_value(c.g("lastUsedAt")).map_or(f64::NAN, |t| t as f64)
 }
 
+/// Whether requests to a provider nobody signs in to go out through proxies.
+pub fn has_proxies(db: &Db, provider: &str) -> Result<bool> {
+    let settings = settings::get(db)?;
+    let own = settings.g("providerStrategies").g(resolve_provider_id(provider));
+    Ok(own.g("proxyPoolId").t() || own.g("rotateStrategy").nes().is_some_and(|s| s != "none"))
+}
 /// Which account a request wants.
 #[derive(Clone, Copy)]
 pub enum Wish<'a> {
@@ -68,6 +74,13 @@ impl<'a> Wish<'a> {
 /// `getProviderCredentials`: an account, `{ allRateLimited: true, … }`, or null.
 pub fn credentials(db: &Db, proxies: &Proxies, provider: &str, exclude: &[String], model: &str, wish: Wish<'_>) -> Result<Value> {
     let id = resolve_provider_id(provider);
+    if registry_entry(id).g("noAuth").t() {
+        // Nobody signs in to these: a made-up account.
+        return Ok(obj! {
+            "id": "noauth", "connectionId": "noauth", "connectionName": "Public", "isActive": true, "accessToken": "public",
+            "providerSpecificData": obj! { "proxyRotationStrategy": "none", "proxyPoolScope": format!("{id}::{}", if model.is_empty() { "*" } else { model }) },
+        });
+    }
     let all = connections::list(db, Some(id), Some(true))?;
     let settings = settings::get(db)?;
     let model_label = if model.is_empty() { "any" } else { model };
@@ -80,7 +93,12 @@ pub fn credentials(db: &Db, proxies: &Proxies, provider: &str, exclude: &[String
         return Ok(Value::Null);
     }
     let excluded = |c: &Value| exclude.iter().any(|e| e == c.g("id").s());
-    let available: Vec<&Value> = all.iter().filter(|c| !excluded(c) && !fb::is_model_locked(c, model)).collect();
+    // Which models an account may be used for.
+    let allowed = |c: &Value| {
+        let only = c.g("providerSpecificData").g("enabledModels").arr();
+        id != "codex" || only.is_empty() || model.is_empty() || only.iter().any(|m| m == model)
+    };
+    let available: Vec<&Value> = all.iter().filter(|c| !excluded(c) && !fb::is_model_locked(c, model) && allowed(c)).collect();
     log::debug("AUTH", || format!("{provider} | available: {}/{}", available.len(), all.len()));
     if log::at(log::DEBUG) {
         for c in &all {
@@ -200,9 +218,23 @@ pub fn mark_unavailable(db: &Db, connection: &str, status: u16, error: &Value, p
         }
         (v.cooldown_ms, v.backoff_level.unwrap_or(level))
     };
-    if !lock {
-        return Ok(true);
+    if lock {
+        lock_model(db, &conn, status, error, provider, model, (cooldown, next_level))?;
     }
+    Ok(true)
+}
+/// The same when the provider has said until when.
+pub fn mark_until(db: &Db, connection: &str, status: u16, error: &str, provider: &str, model: &str, until: i64) -> Result<bool> {
+    let left = (until - js::now_ms()) as f64;
+    if left <= 0.0 {
+        return mark_unavailable(db, connection, status, &error.into(), provider, model, true);
+    }
+    let conn = connections::get(db, connection)?.unwrap_or_default();
+    lock_model(db, &conn, status, &error.into(), provider, model, (left.min(fb::MAX_RATE_LIMIT_COOLDOWN_MS), 0.0))?;
+    Ok(true)
+}
+fn lock_model(db: &Db, conn: &Value, status: u16, error: &Value, provider: &str, model: &str, (cooldown, next_level): (f64, f64)) -> Result<()> {
+    let connection = conn.g("id").s();
     let reason = error.as_str().map_or("Provider error".into(), |e| js::head(e, 200).into_owned());
     let mut update = fb::model_lock_update(model, cooldown);
     let lock_key = update.as_object().and_then(|o| o.keys().next().cloned()).unwrap_or_default();
@@ -217,7 +249,7 @@ pub fn mark_unavailable(db: &Db, connection: &str, status: u16, error: &Value, p
     if !provider.is_empty() && status != 0 && !reason.is_empty() {
         log::err(&format!("❌ {provider} [{status}]: {reason}"));
     }
-    Ok(true)
+    Ok(())
 }
 
 /// `clearAccountError`: after a success the model works again on this account.

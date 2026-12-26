@@ -24,6 +24,8 @@ processes use the same SQLite database.
 | Token savers: RTK, Headroom, Caveman, Ponytail, custom prompts | `open-sse/rtk` | done |
 | Chat pipeline, streaming, fallback, combos | `open-sse/handlers`, `services`, `src/sse` | done |
 | Amazon Bedrock (keys, AWS profiles, signed requests, binary streams), Google Vertex (keys, service accounts, `gcloud` logins, Veo) | `open-sse/executors`, `shared`, `utils/aws*`, `handlers/videoProviders` | done |
+| OpenCode Go, OpenCode Zen with a key, Kimchi, Devin's program (`devin acp`) | `open-sse/executors` | done |
+| Codex (chat with a ChatGPT account) | `open-sse/executors/codex.js` | done, but Node serves it unless told otherwise, see below |
 | Database, API keys, usage | `src/lib/db` | done |
 | `/v1/chat/completions`, `/v1/messages`, `/v1/responses` (and `/compact`), `/codex/*`, `/v1/models` | `src/app/api/v1` | done |
 | `/v1beta/models` (Google's format), `/v1/api/chat` (Ollama's), `/v1/messages/count_tokens`, `/v1/models/info`, `OPTIONS` | `src/app/api/v1`, `v1beta` | done |
@@ -62,6 +64,7 @@ while: prices (5 s), names of accounts and models allowed to a key (30 s).
 | `VANSROUTER_GATEWAY` | `0`: Node alone; a path: this program. Else `vansrouter` beside `custom-server.js`, then `rust/target/release/vansrouter` |
 | `PORT`, `--port`, `HOSTNAME` | as for Node |
 | `VANSROUTER_NODE_SERVER`, `VANSROUTER_NODE`, `VANSROUTER_NODE_ARGS` | what the gateway starts behind it; set by `custom-server.js`. Without them: the `custom-server.js` next to the program or in the current folder, with `node` |
+| `VANSROUTER_NODE_PROVIDERS` | providers left to Node, names with commas between them; `codex` when it is not set, empty for none |
 
 The gateway sets `VANSROUTER_FRONT_TOKEN` and `VANSROUTER_SHARED_DB=1` for its
 Node process. The token lets Node trust the client address the gateway reports,
@@ -84,6 +87,12 @@ processes on one database need. Without them nothing changes in Node.
 
 - providers that stay on Node (below), and those whose own protocol is not
   ported: `IN_NODE` in `crates/gateway/src/executor.rs`;
+- Codex, unless `VANSROUTER_NODE_PROVIDERS` is set without it. Here its requests
+  go out under the name of this program and with other first instructions than in
+  Node, and nobody has tried yet whether the backend of ChatGPT takes them. Its
+  pictures, transcriptions and quotas stay on Node either way;
+- the free models of OpenCode Zen, and its accounts without a key or with a proxy
+  pool; Devin's program when it has a proxy;
 - Gemini accounts with a refresh token: renewing it takes a secret of Google's
   own program, which is not repeated here;
 - Bedrock accounts that name an AWS profile, when the environment or the usual
@@ -123,6 +132,10 @@ client or solves captchas for it: Claude (OAuth), Antigravity, ZCode, OpenCode
 free, Freebuff, MiMo free, AgentRouter, CodeBuddy. It is not ported; requests
 for them always go to the Node server. The list is `NODE_ONLY` in
 `scripts/export-data.mjs`.
+
+The same goes for GitHub Copilot, Kiro, Cursor, Qoder, Qwen, iFlow, Gemini CLI,
+Grok CLI, CommandCode, MiniMax Code and the web pages of Grok, Perplexity and
+Muse Spark, which are in `IN_NODE`.
 
 ## Differences on purpose
 
@@ -164,6 +177,15 @@ Towards providers:
 - The gateway introduces itself as `VansRouter/<version>` where Node sent `node`,
   and leaves out `accept-language`, `sec-fetch-mode`, `pragma` and
   `cache-control`, which Node's `fetch` adds. Zed gets `content-type` once.
+- OpenCode, Kimchi and Codex get the name of this program too; Node sends the
+  names of their own. OpenCode Zen is not sent the tools that Node makes up, and
+  tools keep their names. What a client that is one of these programs says about
+  itself is passed on. Codex is told that it is a helpful assistant when the
+  client gives no instructions, not that it is Codex.
+- `/v1/responses/compact` asks Codex at the address for it. Node takes the
+  address the request before should have had.
+- Devin's program is not sent a signal at the end: its input ends, and it is
+  stopped when it has not left two seconds later.
 - Each try of a request starts from what the client sent. In the JS version
   changes made for one account could show up in the next try.
 - A 401 or 403 from an API key is not followed by three seconds of attempts to
@@ -203,7 +225,7 @@ REC_OUT=/tmp/rec npx vitest run --config rust/parity/record.vitest.config.mjs   
 # 2. database: the same random operations on two copies
 ./parity/scenario.sh 800 1 2 3
 
-# 3. whole requests: about 5,800 against a made-up provider, first to Node, then to
+# 3. whole requests: about 6,100 against a made-up provider, first to Node, then to
 #    the gateway; compares answers, provider calls, accounts, usage, records, log
 ./parity/e2e.sh ../.next/standalone "" 24
 #    or some of them, with another program than the release build
