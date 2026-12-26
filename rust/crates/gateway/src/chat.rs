@@ -9,7 +9,7 @@ use crate::names::{find, members};
 use crate::reply::{forwarded_from, Reply};
 use crate::combo::{self, strategy_of, Target};
 use crate::state::{blocking, App, Client, Job, Later};
-use crate::{auth, executor, guard, log, models, proxy, semaphore};
+use crate::{auth, executor, guard, log, models, proxy, semaphore, tokens};
 use std::sync::Arc;
 use std::time::Duration;
 use vr_core::js::{self, J, JMut, Value};
@@ -268,6 +268,7 @@ async fn attempts(job: &Job, body: Arc<Value>, to: Route<'_>, target: Target) ->
             continue;
         }
         log::info("AUTH", format!("\x1b[32mUsing {provider} account: {account}\x1b[0m"));
+        let credentials = tokens::check(app, provider, credentials).await;
         let slots = semaphore::limit_of(&credentials).filter(|_| on_by_default(settings, "semaphoreEnabled") && !id.is_empty());
         let permit = match slots {
             None => None,

@@ -8,20 +8,17 @@ use crate::executor::{Ready, Request, Upstream};
 use crate::http::{Call, Failed, Headers, Route};
 use crate::kinds::wire;
 use crate::log;
-use crate::state::{blocking, App};
+use crate::state::App;
 use ring::signature::{RsaKeyPair, RSA_PKCS1_SHA256};
 use std::collections::HashMap;
 use std::sync::{Arc, LazyLock, Mutex, MutexGuard, PoisonError};
 use vr_core::js::{self, J, JMut, Value, NULL};
 use vr_core::{jsre, obj, tables};
-use vr_store::connections;
 
 const BASE: &str = "https://aiplatform.googleapis.com/v1";
 const TOKEN_URL: &str = "https://oauth2.googleapis.com/token";
 /// A token this close to its end is replaced.
 const LEAD_MS: i64 = 5 * 60 * 1000;
-/// How long the answer for a refresh token is used again.
-const FRESH_MS: i64 = 10_000;
 const MAX_KNOWN: usize = 500;
 
 pub fn serves(provider: &str) -> bool {
@@ -33,12 +30,9 @@ pub fn serves(provider: &str) -> bool {
 pub struct Known {
     /// Tokens by the address of a service account, and when they end.
     minted: Mutex<HashMap<String, (String, i64)>>,
-    /// The last answer for a refresh token, and until when it is used.
-    refreshed: Mutex<HashMap<String, Arc<tokio::sync::Mutex<Refreshed>>>>,
     /// Projects plain keys belong to.
     projects: Mutex<HashMap<String, String>>,
 }
-type Refreshed = Option<(Option<String>, i64)>;
 
 fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
     m.lock().unwrap_or_else(PoisonError::into_inner)
@@ -132,34 +126,18 @@ async fn mint(app: &App, file: &Value, who: &str) -> Result<Option<(String, i64)
     Ok(answer.g("access_token").nes().map(|t| (t.to_owned(), js::now_ms() + (seconds * 1000.0) as i64)))
 }
 
-/// `refreshGoogleToken(…)`: requests at the same time share one answer.
+/// `refreshGoogleToken(…)`
 async fn user_token(app: &App, file: &Value) -> Option<String> {
     let (id, refresh) = (js::to_string(file.g("client_id")), js::to_string(file.g("refresh_token")));
-    let turn = {
-        let mut all = lock(&app.google.refreshed);
-        let now = js::now_ms();
-        all.retain(|_, slot| Arc::strong_count(slot) > 1 || slot.try_lock().is_ok_and(|s| s.as_ref().is_some_and(|(_, until)| *until > now)));
-        all.entry(format!("{id}:{refresh}")).or_default().clone()
-    };
-    let (mut slot, how) = match turn.try_lock() {
-        Ok(slot) => (slot, "recent refresh result"),
-        Err(_) => (turn.lock().await, "in-flight refresh"),
-    };
-    if let Some((token, _)) = slot.as_ref().filter(|(_, until)| *until > js::now_ms()) {
-        log::info("TOKEN_REFRESH", format!("Reusing {how} for google:{id}"));
-        return token.clone();
-    }
     let secret = js::to_string(file.g("client_secret"));
     let form = [("grant_type", "refresh_token"), ("refresh_token", &*refresh), ("client_id", &*id), ("client_secret", &*secret)];
-    let token = match refresh_once(app, &form).await {
-        Ok(token) => token,
-        Err(e) => {
+    let ask = async {
+        refresh_once(app, &form).await.unwrap_or_else(|e| {
             log::error("TOKEN_REFRESH", format!("Network error refreshing Google token: {e}"));
             None
-        }
+        }).map_or(Value::Null, Value::from)
     };
-    *slot = Some((token.clone(), js::now_ms() + FRESH_MS));
-    token
+    app.renewals.once(&format!("google:{id}"), &refresh, ask).await.nes().map(str::to_owned)
 }
 async fn refresh_once(app: &App, form: &[(&str, &str)]) -> Result<Option<String>, Failed> {
     let mut up = ask(app, form, "application/json").await?;
@@ -189,15 +167,6 @@ async fn project_of(app: &App, key: &str) -> Result<Option<String>, Failed> {
         lock(&app.google.projects).insert(key.to_owned(), project.clone());
     }
     Ok(found)
-}
-
-/// Keeps the token of a service account with the account, the way Node does
-/// before it asks once more.
-pub fn keep(app: &App, account: &Value, (token, ends): (String, i64)) {
-    let id = account.g("connectionId").s();
-    let seconds = ((ends - js::now_ms()).div_euclid(1000)).max(1);
-    let kept = blocking(|| connections::update(&app.db, id, &obj! { "accessToken": token, "expiresAt": js::iso(ends), "expiresIn": seconds }));
-    log::info("TOKEN_REFRESH", log::with("Credentials updated in localDb", &obj! { "connectionId": id, "success": kept.is_ok_and(|c| c.is_some()) }));
 }
 
 // ── request ─────────────────────────────────────────────────────────────────

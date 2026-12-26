@@ -5,7 +5,7 @@ use crate::http::{self, Call, Redirects, Failed, Headers, Http, Route};
 use crate::kinds::wire;
 use crate::reply::Chunks;
 use crate::state::App;
-use crate::{log, vertex};
+use crate::{aws, log, tokens, vertex};
 use bytes::Bytes;
 use std::collections::VecDeque;
 use std::sync::Arc;
@@ -38,17 +38,13 @@ pub fn is_native(provider: &str) -> bool {
     tables::provider(provider).t() && !IN_NODE.contains(&provider) && !tables::node_only(provider)
 }
 
-/// Whether this program can sign in with an account. Tokens that have to be
-/// refreshed are Node's business, and so is what only a library there can read.
+/// Whether this program can sign in with an account.
 pub fn can_sign_in(provider: &str, account: &Value) -> bool {
-    if account.g("refreshToken").t() {
-        return false;
-    }
     if vertex::serves(provider) {
         return vertex::is_readable(account);
     }
     let profile = bedrock::serves(provider) && account.g("providerSpecificData").g("profile").t();
-    !profile && !account.g("expiresAt").t()
+    (!profile || aws::is_readable()) && tokens::can_renew(provider, account)
 }
 
 /// `PROVIDERS[provider] || PROVIDERS.openai`
@@ -155,7 +151,7 @@ fn host_name() -> String {
     let name: String = name.trim().chars().filter(|c| c.is_ascii_graphic()).collect();
     if name.is_empty() { "unknown".into() } else { name }
 }
-fn hook(name: &str, h: &mut Headers, credentials: &Value) {
+pub fn hook(name: &str, h: &mut Headers, credentials: &Value) {
     let psd = credentials.g("providerSpecificData");
     match name {
         "kimiHeaders" => {
@@ -583,6 +579,7 @@ pub fn decode(bytes: &[u8]) -> String {
 
 // ── execute ─────────────────────────────────────────────────────────────────
 
+#[derive(Clone, Copy)]
 pub struct Request<'a> {
     pub provider: &'a str,
     pub model: &'a str,
@@ -604,7 +601,7 @@ pub struct Ready {
 }
 pub async fn ready(app: &App, r: &Request<'_>, cancel: &CancellationToken) -> Result<Ready, Thrown> {
     if bedrock::serves(r.provider) {
-        return Ok(bedrock::ready(r)?);
+        return Ok(bedrock::ready(r).await?);
     }
     if vertex::serves(r.provider) {
         return tokio::select! {

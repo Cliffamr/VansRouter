@@ -10,6 +10,9 @@ import tls from "node:tls";
 import zlib from "node:zlib";
 import * as cloud from "./cloud.mjs";
 import { media } from "./media.mjs";
+import { linked } from "./linking.mjs";
+import { amazon } from "./profiles.mjs";
+import { renewed } from "./renewal.mjs";
 import { openid } from "./sign-in.mjs";
 
 const TEXT = ["Halo", " dunia", " — ini ", "jawaban ", "tiruan ✓", "."];
@@ -214,13 +217,15 @@ export async function startMock({ hosts = [], dir }) {
     const call = { method: req.method, host, url: req.url, headers: { ...h }, body };
     const signed = cloud.amazon({ ...call, raw });
     const key = signed?.key || (h.authorization || "").replace(/^\S+ /, "") || ["x-api-key", "x-goog-api-key", "api-key", "x-key", "xi-api-key", "x-subscription-token"].map((n) => h[n]).find(Boolean) || url.searchParams.get("key") || url.searchParams.get("api_key") || "";
-    const token = cloud.google({ ...call, raw, body: call }) || openid({ method: req.method, host, path: url.pathname, raw });
-    if (token && call.form) call.body = call.form;
+    const nth = (what) => { const n = counts.get(what) || 0; counts.set(what, n + 1); return n; };
+    const token = cloud.google({ ...call, raw, body: call }) || openid({ method: req.method, host, path: url.pathname, raw }) || linked({ ...call, raw }, nth) || amazon({ ...call, raw }, nth) || renewed({ ...call, raw });
+    if (token?.form || call.form) call.body = token.form || call.form;
     calls.push(call);
     open += 1;
     res.on("close", () => { open -= 1; });
     res.on("close", () => { if (!res.writableFinished) call.left = true; });
     if (token?.silent) return;
+    if (token?.wait) await wait(token.wait);
     if (token) return token.gone ? req.socket.destroy() : send(res, token.status, token.json, token.headers);
     const path = url.pathname;
     let [script] = key.slice(3).split("-");

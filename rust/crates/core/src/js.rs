@@ -218,6 +218,22 @@ impl JMut for Value {
 }
 
 /// `{}`
+/// `undefined` as the value of a field: the field is there and overwrites one of
+/// an object below, but is not written down. Only [`defined`] takes it out again.
+pub fn undefined() -> Value {
+    UNDEFINED.into()
+}
+const UNDEFINED: &str = "\u{0}undefined\u{0}";
+pub fn is_undefined(v: &Value) -> bool {
+    v == UNDEFINED
+}
+/// What `JSON.stringify` keeps of an object and the objects in it.
+pub fn defined(v: &Value) -> Value {
+    match v.as_object() {
+        Some(all) => Value::Object(all.iter().filter(|(_, v)| !is_undefined(v)).map(|(k, v)| (k.clone(), defined(v))).collect()),
+        None => v.clone(),
+    }
+}
 pub fn empty() -> Value {
     Value::Object(Obj::new())
 }

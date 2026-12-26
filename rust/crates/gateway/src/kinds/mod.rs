@@ -21,7 +21,7 @@ use crate::http::{self, Call, Failed, Headers, Route};
 use crate::reply::Reply;
 use crate::state::{blocking, App, Client, Job, Later};
 use crate::auth::{self, Wish};
-use crate::{guard, log, media, models, names, proxy};
+use crate::{guard, log, media, models, names, proxy, tokens};
 use bytes::Bytes;
 use forms::{multipart, Part, Upload};
 use std::future::Future;
@@ -120,7 +120,6 @@ impl Kind {
 // ── who serves it ───────────────────────────────────────────────────────────
 
 /// Whether this program asks the provider, with the accounts it has now.
-/// Accounts that need a token refresh are served by Node.
 fn is_ours(db: &Db, kind: Kind, provider: &str, model: &str) -> vr_store::Result<bool> {
     if kind.is_in_node(db, provider, model) {
         return Ok(false);
@@ -393,10 +392,11 @@ impl Order<'_> {
                 }
                 return f.reply();
             }
-            let (id, who) = (account.g("connectionId").s().to_owned(), account.g("connectionName").s());
+            let (id, who) = (account.g("connectionId").s().to_owned(), account.g("connectionName").s().to_owned());
             if !matches!(kind, Kind::Image | Kind::Video) {
                 log::info("AUTH", format!("\x1b[32mUsing {provider} account: {who}\x1b[0m"));
             }
+            let account = if matches!(kind, Kind::Speech | Kind::Transcribe) { account } else { tokens::check(app, provider, account).await };
             let bucket = if guarded { proxy::hash(account.g("providerSpecificData")) } else { String::new() };
             if guarded && app.breakers.blocked(provider, &bucket) {
                 log::warn("AUTH", format!("{provider} proxy bucket {bucket} circuit breaker OPEN — skipping account {who}"));

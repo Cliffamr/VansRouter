@@ -9,6 +9,7 @@ mod keys;
 mod lists;
 pub mod login;
 mod nodes;
+pub mod oauth;
 mod oidc;
 mod pools;
 mod prices;
@@ -50,7 +51,7 @@ impl From<vr_store::Error> for Stop {
 
 /// One call.
 pub struct Ask<'a> {
-    app: &'a App,
+    app: &'a Arc<App>,
     /// The part of the path that names a record.
     id: String,
     query: Vec<(String, String)>,
@@ -177,14 +178,21 @@ fn route(method: &str, path: &str) -> Option<(Handler, String)> {
 }
 
 /// The same for calls that ask others before they answer.
-fn later(method: &str, path: &str) -> Option<Later> {
-    Some(match (method, path.strip_prefix("/api/")?) {
+fn later(method: &str, path: &str) -> Option<(Later, String)> {
+    let path = path.strip_prefix("/api/")?;
+    if let Some(id) = path.strip_prefix("oauth/") {
+        let (provider, action) = id.split_once('/')?;
+        let handler: Later = if method == "GET" { |a| Box::pin(oauth::read(a)) } else { |a| Box::pin(oauth::write(a)) };
+        return oauth::serves(method, provider, action).then(|| (handler, id.to_owned()));
+    }
+    let handler: Later = match (method, path) {
         ("GET", "auth/oidc/start") => |a| Box::pin(oidc::start(a)),
         ("GET", "auth/oidc/callback") => |a| Box::pin(oidc::callback(a)),
         ("POST", "auth/oidc/test") => |a| Box::pin(oidc::test(a)),
         ("POST", "settings/proxy-test") => |a| Box::pin(probe::proxy(a)),
         _ => return None,
-    })
+    };
+    Some((handler, String::new()))
 }
 enum Work {
     Now(Handler),
@@ -202,7 +210,7 @@ impl Work {
 /// Answers a call; `Err` holds it as it came, for Node.
 pub async fn answer(app: &Arc<App>, request: Request) -> Result<Response, Request> {
     let (method, path) = (request.method().as_str(), request.uri().path());
-    let found = later(method, path).map(|h| (Work::Later(h), String::new())).or_else(|| route(method, path).map(|(h, id)| (Work::Now(h), id)));
+    let found = later(method, path).map(|(h, id)| (Work::Later(h), id)).or_else(|| route(method, path).map(|(h, id)| (Work::Now(h), id)));
     let Some((work, id)) = found else { return Err(request) };
     if !blocking(|| may_come_in(app, method, path, request.headers())) {
         return Err(request);
@@ -214,7 +222,7 @@ pub async fn answer(app: &Arc<App>, request: Request) -> Result<Response, Reques
     if reads && path == "/api/models" {
         ask.open = app.models.open(&app.http).await;
     }
-    let takes_anything = path.starts_with("/api/auth/");
+    let takes_anything = path.starts_with("/api/auth/") || path.starts_with("/api/oauth/");
     let (request, reply) = if reads || request.method() == Method::DELETE {
         let reply = work.run(&ask).await;
         (request, reply)

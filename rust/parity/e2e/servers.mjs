@@ -3,6 +3,7 @@ import { spawn } from "node:child_process";
 import http from "node:http";
 import path from "node:path";
 import { session } from "./dashboard.mjs";
+import { surroundings } from "./profiles.mjs";
 
 export const arg = (name, fallback) => { const i = process.argv.indexOf(`--${name}`); return i < 0 ? fallback : process.argv[i + 1]; };
 export const wait = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -13,7 +14,8 @@ export function env(dir, port, mock) {
     ...keep, HOME: dir, DATA_DIR: dir, DATA_DIR_ALLOW_TEMP: "1", PORT: String(port), HOSTNAME: "127.0.0.1", TZ: "Asia/Jakarta", NODE_ENV: "production",
     JWT_SECRET: "e2e-secret-e2e-secret-e2e-secret", API_KEY_SECRET: "e2e-key-secret", LOG_LEVEL: process.env.E2E_LOG || "INFO",
     HTTPS_PROXY: `http://127.0.0.1:${mock.port}`, NO_PROXY: "127.0.0.1,localhost", NODE_EXTRA_CA_CERTS: mock.ca,
-    FETCH_CONNECT_TIMEOUT_MS: "3000", GEMINI_NATIVE_TTS_FETCH_TIMEOUT_MS: "1500",
+    FETCH_CONNECT_TIMEOUT_MS: "3000", GEMINI_NATIVE_TTS_FETCH_TIMEOUT_MS: "1500", ...surroundings(mock.port),
+    NODE_OPTIONS: `--import=${new URL("tunnel.mjs", import.meta.url).href}`,
   };
 }
 

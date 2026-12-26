@@ -1,9 +1,10 @@
 //! Amazon Bedrock: port of `executors/bedrock.js`, `shared/awsCredentials.js`,
 //! `utils/awsSigv4.js` and `utils/awsEventStream.js`.
 //!
-//! Requests are signed with the keys of the account. An account that names an
-//! AWS profile is served by Node, where Amazon's library reads the profile.
+//! Requests are signed with the keys of the account, or of the AWS profile it
+//! names (`aws`).
 
+use crate::aws::{self, Keys};
 use crate::executor::{decode, Ready, Request};
 use crate::http::{Failed, Headers};
 use crate::kinds::wire;
@@ -52,33 +53,25 @@ fn region(account: &Value) -> Result<String, Failed> {
     )))
 }
 
-struct Keys<'a> {
-    id: &'a str,
-    secret: &'a str,
-    /// Comes with temporary keys.
-    session: &'a str,
-}
-impl<'a> Keys<'a> {
-    /// `readStaticCredentials(credentials)`
-    fn of(account: &'a Value) -> Result<Self, Failed> {
-        let psd = account.g("providerSpecificData");
-        let keys = Keys { id: psd.g("accessKeyId").s(), secret: account.g("apiKey").s(), session: psd.g("sessionToken").s() };
-        if keys.id.is_empty() || keys.secret.is_empty() {
-            return Err(Failed::new(
-                "Bedrock static credentials are incomplete. Set the AWS secret access key as the provider API key and \
-                 providerSpecificData.accessKeyId to the AWS access key id, or set providerSpecificData.profile to use a \
-                 local AWS profile instead.",
-            ));
-        }
-        if keys.id.starts_with("ASIA") && keys.session.is_empty() {
-            return Err(Failed::new(
-                "This looks like a temporary AWS access key (ASIA…) but no sessionToken was provided. Add \
-                 providerSpecificData.sessionToken, or use providerSpecificData.profile so credentials are resolved and \
-                 refreshed automatically.",
-            ));
-        }
-        Ok(keys)
+/// `readStaticCredentials(credentials)`
+fn keys(account: &Value) -> Result<Keys, Failed> {
+    let psd = account.g("providerSpecificData");
+    let keys = Keys { id: psd.g("accessKeyId").s().into(), secret: account.g("apiKey").s().into(), session: psd.g("sessionToken").s().into() };
+    if keys.id.is_empty() || keys.secret.is_empty() {
+        return Err(Failed::new(
+            "Bedrock static credentials are incomplete. Set the AWS secret access key as the provider API key and \
+             providerSpecificData.accessKeyId to the AWS access key id, or set providerSpecificData.profile to use a \
+             local AWS profile instead.",
+        ));
     }
+    if keys.id.starts_with("ASIA") && keys.session.is_empty() {
+        return Err(Failed::new(
+            "This looks like a temporary AWS access key (ASIA…) but no sessionToken was provided. Add \
+             providerSpecificData.sessionToken, or use providerSpecificData.profile so credentials are resolved and \
+             refreshed automatically.",
+        ));
+    }
+    Ok(keys)
 }
 
 /// `escapeUri(value)`
@@ -90,7 +83,7 @@ fn escape(text: &str) -> String {
 
 /// `signAwsRequest({ … })`: the headers of a POST, with their signature
 /// (Signature Version 4).
-fn sign(url: &str, headers: Headers, body: &[u8], keys: &Keys<'_>, region: &str, service: &str, now: i64) -> Result<Headers, Failed> {
+pub fn sign(url: &str, headers: Headers, body: &[u8], keys: &Keys, region: &str, service: &str, now: i64) -> Result<Headers, Failed> {
     let url = url::Url::parse(url).map_err(|_| Failed::new("Invalid URL"))?;
     let time = js::iso(now).replace(['-', ':'], "");
     let time = format!("{}Z", &time[..15]);
@@ -98,7 +91,7 @@ fn sign(url: &str, headers: Headers, body: &[u8], keys: &Keys<'_>, region: &str,
     let mut headers = headers;
     headers.push(("x-amz-date".into(), time.clone()));
     if !keys.session.is_empty() {
-        headers.push(("x-amz-security-token".into(), keys.session.into()));
+        headers.push(("x-amz-security-token".into(), keys.session.clone()));
     }
 
     let host = ("host".to_owned(), url.host_str().unwrap_or_default().to_owned());
@@ -137,9 +130,10 @@ fn url(provider: &str, model: &str, stream: bool, region: &str) -> Result<String
     Ok(format!("https://bedrock-runtime.{region}.amazonaws.com/model/{}/{action}", escape(model)))
 }
 
-pub fn ready(r: &Request<'_>) -> Result<Ready, Failed> {
+pub async fn ready(r: &Request<'_>) -> Result<Ready, Failed> {
     let region = region(r.credentials)?;
-    let keys = Keys::of(r.credentials)?;
+    let profile = r.credentials.g("providerSpecificData").g("profile");
+    let keys = if profile.t() { aws::keys(profile).await? } else { keys(r.credentials)? };
     let url = url(r.provider, r.model, r.stream, &region)?;
     // Model and way of answering are in the address.
     let mut body = r.body.clone();
@@ -331,7 +325,7 @@ mod tests {
     /// another implementation.
     #[test]
     fn signatures() {
-        let keys = Keys { id: "AKIDEXAMPLE", secret: "wJalrXUtnFEMI/K7MDENG+bPxRfiCYEXAMPLEKEY", session: "" };
+        let keys = Keys { id: "AKIDEXAMPLE".into(), secret: "wJalrXUtnFEMI/K7MDENG+bPxRfiCYEXAMPLEKEY".into(), session: String::new() };
         let now = js::date_parse("2015-08-30T12:36:00Z").unwrap();
         let signature = |url: &str, headers: &[(&str, &str)], body: &str, service: &str| {
             let headers = headers.iter().map(|(k, v)| ((*k).to_owned(), (*v).to_owned())).collect();

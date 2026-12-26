@@ -130,6 +130,24 @@ check("the provider is told", await until(() => mock.open() === 0), mock.open())
 check("nothing stays running", await until(async () => (await total()).activeRequests.length === 0), (await total()).activeRequests);
 check("the account is not blamed", !Object.keys(JSON.parse(db.prepare("SELECT data FROM providerConnections WHERE id='conn-hang'").get().data)).some((k) => k.startsWith("modelLock_")));
 
+// ── accounts with a token to renew ──────────────────────────────────────────
+const person = (id, how) => {
+  const data = { accessToken: "sk-ok-lama", refreshToken: `rt-${how}-ok-${id}`, expiresAt: new Date(Date.now() - 1000).toISOString(), testStatus: "active" };
+  db.prepare("DELETE FROM providerConnections WHERE provider='kimi'").run();
+  db.prepare("INSERT INTO providerConnections (id,provider,authType,name,email,priority,isActive,data,createdAt,updatedAt) VALUES (?,'kimi','oauth','saya',NULL,1,1,?,?,?)").run(`conn-${id}`, JSON.stringify(data), new Date().toISOString(), new Date().toISOString());
+};
+const kept = (id) => JSON.parse(db.prepare("SELECT data FROM providerConnections WHERE id=?").get(`conn-${id}`).data).refreshToken;
+const kimi = (more) => call(23910, { ...chat(false, more), body: { ...chat(false).body, model: "kimi/kimi-k2.5" } });
+const renewals = () => mock.calls().filter((c) => c.host === "auth.kimi.com").length;
+person("banyak", "slow");
+mock.reset();
+const together = await Promise.all(Array.from({ length: 8 }, () => kimi()));
+check("requests at the same time share one new token", together.every((a) => a.status === 200) && renewals() === 1 && kept("banyak") === "rt-ok-ok-banyak-baru", [together.map((a) => a.status), renewals(), kept("banyak")]);
+person("pergi", "slow");
+mock.reset();
+r = await kimi({ leave: 100 });
+check("a new token is kept though the client left", await until(() => kept("pergi") === "rt-ok-ok-pergi-baru") && renewals() === 1, [r.how, kept("pergi"), renewals()]);
+
 // ── Node ends ───────────────────────────────────────────────────────────────
 switchTo(db, "ok");
 const old = child(rust.pid);
@@ -157,6 +175,20 @@ const third = child(rust.pid);
 await wait(300);
 process.kill(rust.pid, "SIGKILL");
 check("Node does not outlive the gateway", await until(() => !alive(third), 8000));
+
+// ── no secret given for signing in ──────────────────────────────────────────
+const bare = path.join(work, "bare");
+rust = await start("rust", bare, 23910, mock, { ...OWN, JWT_SECRET: undefined });
+const mine = await login(OWN.INITIAL_PASSWORD);
+const pass = { cookie: mine.headers["set-cookie"]?.map((c) => c.split(";")[0]).join("; ") || "" };
+const file = path.join(bare, "jwt-secret");
+check("a secret is made and kept for the owner alone", mine.status === 200 && fs.existsSync(file) && (fs.statSync(file).mode & 0o77) === 0, [mine, fs.readdirSync(bare)]);
+const [open, shut] = [await call(23910, { method: "GET", path: "/dashboard", headers: pass }), await call(23910, { method: "GET", path: "/dashboard", headers: {} })];
+check("Node knows it too", open.status === 200 && shut.status >= 300, [open.status, shut.status]);
+await rust.stop();
+rust = await start("rust", bare, 23910, mock, { ...OWN, JWT_SECRET: undefined });
+check("and it stays after a new start", (await call(23910, { method: "GET", path: "/api/settings", headers: pass })).status === 200);
+await rust.stop();
 
 // ── settings only an .env file has ──────────────────────────────────────────
 const [app, hidden] = [path.join(work, "app"), path.join(work, "named-by-env-file")];

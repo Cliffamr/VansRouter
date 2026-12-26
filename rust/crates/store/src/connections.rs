@@ -186,9 +186,10 @@ fn same_account(all: &[Value], data: &Value) -> Option<Value> {
     None
 }
 
-/// `createProviderConnection(data)`
-pub fn create(db: &Db, data: &Value) -> Result<Value> {
+/// `createProviderConnection(data)`; fields may be [`js::undefined`].
+pub fn create(db: &Db, given: &Value) -> Result<Value> {
     let now = js::iso_now();
+    let data = &js::defined(given);
     db.write(|c| {
         let provider = data.g("provider").clone();
         let all: Vec<Value> = c
@@ -197,7 +198,7 @@ pub fn create(db: &Db, data: &Value) -> Result<Value> {
             .map(from_row)
             .collect();
         if let Some(existing) = same_account(&all, data) {
-            let mut merged = js::spread(&existing, &reset_health(&existing, data));
+            let mut merged = js::defined(&js::spread(&existing, &reset_health(&existing, given)));
             merged.set("updatedAt", now.clone());
             upsert(c, &merged)?;
             return Ok(merged);
@@ -227,7 +228,7 @@ pub fn create(db: &Db, data: &Value) -> Result<Value> {
                 conn.set(f, data.g(f).clone());
             }
         }
-        if data.g("providerSpecificData").as_object().is_some_and(|o| !o.is_empty()) {
+        if given.g("providerSpecificData").as_object().is_some_and(|o| !o.is_empty()) {
             conn.set("providerSpecificData", data.g("providerSpecificData").clone());
         }
         if let Some(email) = data.opt("email") {

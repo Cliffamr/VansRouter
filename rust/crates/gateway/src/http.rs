@@ -28,6 +28,8 @@ pub struct Route {
     pub relay: String,
     pub strict: bool,
     pub pool: Option<String>,
+    /// Not even through the proxy of the environment.
+    pub direct: bool,
 }
 impl Route {
     pub fn of(psd: &Value) -> Route {
@@ -38,6 +40,7 @@ impl Route {
             relay: psd.g("vercelRelayUrl").s().trim().to_owned(),
             strict: psd.g("strictProxy") == &Value::Bool(true),
             pool: psd.g("proxyPoolId").nes().or(psd.g("connectionProxyPoolId").nes()).map(str::to_owned),
+            direct: false,
         }
     }
 }
@@ -300,7 +303,7 @@ impl Http {
             return self.send(&call, &route.relay, &headers, None, fresh).await;
         }
         let own = (route.enabled && !route.url.is_empty() && !bypasses(call.url, &route.no_proxy)).then(|| route.url.clone());
-        if let Some(proxy) = own.or_else(|| env_proxy(call.url)).map(|p| with_scheme(&p)) {
+        if let Some(proxy) = own.or_else(|| env_proxy(call.url).filter(|_| !route.direct)).map(|p| with_scheme(&p)) {
             return match self.send(&call, call.url, &call.headers, Some(&proxy), fresh).await {
                 Err(e) if route.strict => {
                     Err(Failed::new(format!("[ProxyFetch] Proxy required but failed (strictProxy=true): {}", e.message)))

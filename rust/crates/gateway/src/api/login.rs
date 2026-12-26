@@ -36,7 +36,8 @@ pub fn initial() -> Option<String> {
 }
 pub fn hash(password: &str) -> Result<String, Stop> {
     // Longer ones are cut there, as Node does it.
-    bcrypt::hash(&js::to_utf8(password).as_bytes()[..password.len().min(72)], 10).map_err(|_| Stop::Node)
+    let bytes = js::to_utf8(password);
+    bcrypt::hash(&bytes.as_bytes()[..bytes.len().min(72)], 10).map_err(|_| Stop::Node)
 }
 /// `bcrypt.compare(password, hash)`
 pub fn matches(password: &str, hash: &str) -> bool {
@@ -255,7 +256,7 @@ mod tests {
         assert_eq!((l.wait("a", now), l.fail("b", now)), (None, 4));
         l.fail("a", now);
         assert_eq!((l.wait("a", now), l.wait("a", now + 29_001), l.wait("a", now + 30_000)), (Some(30), Some(1), None));
-        (0..5).for_each(|_| drop(l.fail("a", now + 30_000)));
+        (0..5).for_each(|_| { l.fail("a", now + 30_000); });
         assert_eq!(l.wait("a", now + 30_000), Some(120));
         // Forgotten after an hour without a failure.
         assert_eq!(l.wait("a", now + 3_700_000), None);
@@ -265,7 +266,7 @@ mod tests {
     fn passwords() {
         assert!(!is_strong("change-me-in-production") && !is_strong("           a") && !is_strong("pendek") && is_strong("kata-sandi-12"));
         // Made by bcryptjs.
-        assert!(matches("kata-sandi", "$2b$04$WQ3Ykq2mZy0b6mJ2T8nR0uYb0p7C3l6m1r1p2J3mCw0o9m9vKQm1a") == false);
+        assert!(matches("kata-sandi é", "$2b$04$abcdefghijklmnopqrstuuE.jCbwPiH1mFdFxD.pmAtukq4is3DS."));
         let made = bcrypt::hash("é".repeat(40).as_bytes()[..72].to_vec(), 4).unwrap();
         assert!(matches(&"é".repeat(40), &made) && !matches("lain", &made) && !matches("lain", "bukan hash"));
     }

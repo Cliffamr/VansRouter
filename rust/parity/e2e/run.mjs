@@ -12,6 +12,7 @@ import { cases, HOSTS } from "./cases.mjs";
 import { differences, firstDifference } from "./compare.mjs";
 import { CLI } from "./dashboard.mjs";
 import { startMock } from "./mock.mjs";
+import { furnish, kept } from "./profiles.mjs";
 import { api, arg, call, start, wait } from "./servers.mjs";
 
 const work = path.resolve(arg("work", "/tmp/e2e"));
@@ -71,7 +72,8 @@ function clean(db) {
 /** Settings that are these and no others. */
 function store(db, settings) {
   db.exec("BEGIN IMMEDIATE");
-  db.prepare("UPDATE settings SET data = ? WHERE id = 1").run(JSON.stringify(settings));
+  // A restored backup can leave no settings at all.
+  db.prepare("INSERT OR REPLACE INTO settings (id,data) VALUES (1,?)").run(JSON.stringify(settings));
   db.exec("INSERT INTO _meta(key, value) VALUES('settings_revision', '1') ON CONFLICT(key) DO UPDATE SET value = CAST(value AS INTEGER) + 1");
   db.exec("COMMIT");
 }
@@ -107,7 +109,7 @@ async function play(side, port) {
     for (const step of c.steps) {
       const given = (name) => JSON.stringify(jar.get(name) ?? "").slice(1, -1);
       const cookies = () => [...jar].filter(([name]) => !name.startsWith("id ")).map((c) => c.join("=")).join("; ");
-      const answer = await call(port, JSON.parse(text(step).replaceAll(CLI, cli).replace(/<cookie (\w+)>/g, (_, name) => given(name)).replace(/<(id \d+)>/g, (_, id) => given(id)).replace("<cookies>", cookies)));
+      const answer = await call(step.port || port, JSON.parse(text(step).replaceAll(CLI, cli).replace(/<cookie (\w+)>/g, (_, name) => given(name)).replace(/<(id \d+)>/g, (_, id) => given(id)).replace("<cookies>", cookies)));
       // What a browser keeps, and the names of new records.
       for (const [, name, value, more] of (answer.headers["set-cookie"] || []).map((x) => /^([^=]+)=([^;]*)(.*)/.exec(x))) value && !/=Thu, 01 Jan 1970/.test(more) ? jar.set(name, value) : jar.delete(name);
       const made = answer.status === 201 && /^\{"id":"([^"]+)"/.exec(answer.body)?.[1];
@@ -137,6 +139,7 @@ async function play(side, port) {
       usage: rows("SELECT timestamp,provider,model,connectionId,apiKey,apiKeyName,endpoint,promptTokens,completionTokens,cost,status,tokens,meta FROM usageHistory ORDER BY id"),
       details: rows("SELECT provider,model,connectionId,apiKey,apiKeyName,status,data FROM requestDetails ORDER BY rowid").map((r) => ({ ...r, data: c.rows.details.length ? r.data : JSON.parse(r.data) })),
       records: Object.fromEntries(["apiKeys", "combos", "providerNodes", "proxyPools", "kv", "usageDaily", "settings"].filter((t) => (t !== "usageDaily" || c.name.startsWith("dashboard/")) && (t !== "settings" || c.fresh)).map((t) => [t, rows(`SELECT * FROM ${t} ORDER BY rowid`)])),
+      ...(c.name.startsWith("bedrock/profile/") ? { files: kept(s.dir) } : {}),
       log: s.log.slice(from).filter((l) => !NOISE.test(l.line)),
     });
     if (c.fresh) store(db, BASE), last = JSON.stringify(BASE);
@@ -161,6 +164,7 @@ if (!fs.existsSync(path.join(work, "base/db/data.sqlite"))) {
   clean(db);
   db.exec("PRAGMA wal_checkpoint(TRUNCATE)");
   db.close();
+  furnish(path.join(work, "base"));
 }
 const sides = {};
 for (const side of ["node", "rust"]) {

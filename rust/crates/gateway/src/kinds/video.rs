@@ -111,7 +111,7 @@ fn plan(o: &Order<'_>, account: &Value, ask: &Ask<'_>) -> Plan {
     let base = base.strip_suffix('/').unwrap_or(base);
     let own = o.provider == "openrouter";
     let mut head = headers(&[("accept", "application/json")], if own { config } else { &NULL });
-    let token = token(account);
+    let token = account.g("accessToken").nes().unwrap_or(account.g("apiKey").s());
     if !token.is_empty() {
         http::set(&mut head, "authorization", bearer(token));
     }
@@ -143,30 +143,47 @@ fn is_json(mime: &str) -> bool {
 /// `handleVideoProxyCore({ … })`
 async fn proxy(o: &Order<'_>, account: &Value, ask: Ask<'_>) -> Result<Reply, Fault> {
     let (app, provider) = (&*o.job.app, o.provider);
-    let google = provider == "vertex";
     let method = if matches!(ask, Ask::State { .. }) { "GET" } else { "POST" };
     let limit = js::env("VIDEO_FETCH_TIMEOUT_MS").map_or(120_000.0, |v| js::or(&js::n(js::str_to_number(&v)), &120_000.into()).num().unwrap_or(120_000.0));
     let until = tokio::time::Instant::now() + Duration::from_millis(limit as u64);
-    let plan = if google { veo::plan(app, account, &ask).await } else { plan(o, account, &ask) };
-    let (url, head, body) = plan.map_err(|why| fault(400, format!("[{provider}] {why}")))?;
-    let route = Route::default();
-    let call = match body {
-        Some(body) => Call::post(&url, head, body, &route),
-        None => Call::get(&url, head, &route),
+    let send = async |account: &Value| {
+        let plan = if provider == "vertex" { veo::plan(app, account, &ask).await } else { plan(o, account, &ask) };
+        let (url, head, body) = plan.map_err(|why| fault(400, format!("[{provider}] {why}")))?;
+        let route = Route::default();
+        let call = match body {
+            Some(body) => Call::post(&url, head, body, &route),
+            None => Call::get(&url, head, &route),
+        };
+        let aborted = |why: &str| fault(408, format!("[{provider}] video {method} aborted: {why}"));
+        tokio::select! {
+            answer = wire::send(app, call) => answer.map_err(|e| fault(502, masked(&format!("[{provider}] video upstream fetch failed: {}", e.message), account))),
+            () = tokio::time::sleep_until(until) => Err(aborted("The operation was aborted due to timeout")),
+            () = o.job.client.gone.cancelled() => Err(aborted("This operation was aborted")),
+        }
     };
-    let aborted = |why: &str| fault(408, format!("[{provider}] video {method} aborted: {why}"));
-    let answer = tokio::select! {
-        answer = send(app, call) => answer,
-        () = tokio::time::sleep_until(until) => return Err(aborted("The operation was aborted due to timeout")),
-        () = o.job.client.gone.cancelled() => return Err(aborted("This operation was aborted")),
-    };
-    let mut up = answer.map_err(|e| fault(502, masked(&format!("[{provider}] video upstream fetch failed: {}", e.message), account)))?;
+    let mut up = send(account).await?;
+    let mut renewed = account.clone();
+    if matches!(up.status, 401 | 403) && account.g("refreshToken").t() {
+        let new = tokens::renew(app, provider, account).await;
+        let who = provider.to_uppercase();
+        if new.g("accessToken").t() {
+            log::info("TOKEN", format!("{who} | refreshed for video {method}"));
+            tokens::keep(app, account.g("connectionId").s(), &new);
+            for (k, v) in new.as_object().into_iter().flatten() {
+                renewed.set(k, v.clone());
+            }
+            up = send(&renewed).await?;
+        } else {
+            log::warn("TOKEN", format!("{who} | video refresh failed — account needs re-auth"));
+        }
+    }
+    let account = &renewed;
     let body = tokio::time::timeout_at(until, up.text()).await.ok().and_then(Result::ok).unwrap_or_default();
     if !up.ok() {
         let said = masked(&if body.is_empty() { format!("HTTP {}", up.status) } else { body }, account);
         return Err(fault(up.status, format!("[{provider}] {}", js::head(&said, 2000))));
     }
-    let translated = if google { js::parse_ok(&body).and_then(veo::answer) } else { None };
+    let translated = if provider == "vertex" { js::parse_ok(&body).and_then(veo::answer) } else { None };
     let kind = Some(up.header("content-type")).filter(|k| !k.is_empty() && translated.is_none()).unwrap_or("application/json");
     let head = [("content-type", kind), ("access-control-allow-origin", "*"), ("x-9router-connection-id", account.g("connectionId").s())];
     Ok(Reply::full(up.status, headers(&head, &NULL), translated.map_or(body, |json| js::stringify(&json))))
@@ -327,6 +344,7 @@ pub async fn state(app: Arc<App>, settings: Arc<Value>, client: Client, id: Stri
     if !account.t() {
         return error(400, &format!("No credentials for provider: {provider}"));
     }
+    let account = tokens::check(app, provider, account).await;
     let order = Order { job: &job, kind, provider, model: "" };
     match proxy(&order, &account, Ask::State { id: &id }).await {
         Ok(reply) => {

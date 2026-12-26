@@ -22,16 +22,18 @@ processes use the same SQLite database.
 | Tables and lookups | `open-sse/providers`, `config`, `services/model.js` | done |
 | Translator: OpenAI, Responses, Claude, Gemini, Vertex, Ollama, CommandCode | `open-sse/translator` | done |
 | Token savers: RTK, Headroom, Caveman, Ponytail, custom prompts | `open-sse/rtk` | done |
-| Chat pipeline, streaming, fallback, combos | `open-sse/handlers`, `services`, `src/sse` | done for API-key providers |
-| Amazon Bedrock (signed requests, binary streams), Google Vertex (keys, service accounts, `gcloud` logins, Veo) | `open-sse/executors`, `shared`, `utils/aws*`, `handlers/videoProviders` | done |
+| Chat pipeline, streaming, fallback, combos | `open-sse/handlers`, `services`, `src/sse` | done |
+| Amazon Bedrock (keys, AWS profiles, signed requests, binary streams), Google Vertex (keys, service accounts, `gcloud` logins, Veo) | `open-sse/executors`, `shared`, `utils/aws*`, `handlers/videoProviders` | done |
 | Database, API keys, usage | `src/lib/db` | done |
 | `/v1/chat/completions`, `/v1/messages`, `/v1/responses` (and `/compact`), `/codex/*`, `/v1/models` | `src/app/api/v1` | done |
 | `/v1beta/models` (Google's format), `/v1/api/chat` (Ollama's), `/v1/messages/count_tokens`, `/v1/models/info`, `OPTIONS` | `src/app/api/v1`, `v1beta` | done |
-| `/v1/embeddings`, `/v1/systemone`, `/v1/images/generations`, `/v1/audio/speech`, `/v1/audio/transcriptions`, `/v1/search`, `/v1/web/fetch`, `/v1/videos/*` | `src/sse/handlers`, `open-sse/handlers` | done for API-key providers |
+| `/v1/embeddings`, `/v1/systemone`, `/v1/images/generations`, `/v1/audio/speech`, `/v1/audio/transcriptions`, `/v1/search`, `/v1/web/fetch`, `/v1/videos/*` | `src/sse/handlers`, `open-sse/handlers` | done |
 | Server, proxy to Node, live usage, console log, circuit breakers | `src/app/api`, `custom-server.js` | done |
 | `/v1/audio/voices` | `src/app/api/v1` | on Node: it asks the dashboard API |
 | Dashboard API, what only needs the database: keys, models, combos, settings, backups, usage, prices, proxies, the user's own servers, accounts | `src/app/api` | done |
 | Signing in with a password or with OpenID Connect, the wait after failed attempts, changing the password | `src/app/api/auth`, `src/lib/auth` | done |
+| Renewing the tokens of accounts somebody signed in to, before they end and after a refusal | `src/sse/services/tokenRefresh.js`, `open-sse/services` | done for the providers served here |
+| Signing in to accounts: xAI, GitLab, Cline, Kimchi, Kimi, Kilo Code, Nous, Muse, and pasted tokens of GitLab and Zed | `src/app/api/oauth`, `src/lib/oauth` | done |
 | Dashboard API, the rest | `src/app/api` | on Node, see below |
 | Dashboard pages | `src/app` | stays React, served by Node |
 
@@ -80,12 +82,15 @@ processes on one database need. Without them nothing changes in Node.
 
 ### What goes to Node
 
-- providers that stay on Node (below), OAuth connections with a refresh token,
-  and providers whose own protocol is not ported: `IN_NODE` in
-  `crates/gateway/src/executor.rs`;
-- Bedrock accounts that name an AWS profile, which Amazon's library for Node
-  reads, and Google service accounts whose key is not an RSA key of 2048 to 4096
-  bits in PKCS#8 with a usual exponent (`can_sign_in` in the same file);
+- providers that stay on Node (below), and those whose own protocol is not
+  ported: `IN_NODE` in `crates/gateway/src/executor.rs`;
+- Gemini accounts with a refresh token: renewing it takes a secret of Google's
+  own program, which is not repeated here;
+- Bedrock accounts that name an AWS profile, when the environment or the usual
+  profile asks for other addresses of Amazon's servers (`AWS_ENDPOINT_URL*`,
+  `endpoint_url`, `services`, FIPS, dual stack);
+- Google service accounts whose key is not an RSA key of 2048 to 4096 bits in
+  PKCS#8 with a usual exponent (`can_sign_in` in the same file);
 - combo members of such providers, one by one; whole combos when they are
   "smart", nested more than six deep, or have no member served here;
 - everything when no native SQLite driver works and Node falls back to `sql.js`,
@@ -98,9 +103,11 @@ processes on one database need. Without them nothing changes in Node.
   error texts name variables of the minified build;
 - recordings and videos of more than 100 MB or of unknown size;
 - of the dashboard's calls: everything that asks a provider
-  (tests, model lists, OAuth, quotas) or touches the machine (tunnels, CLI tools,
-  MCP, Headroom, updates). `route` in `crates/gateway/src/api/mod.rs` names the
-  ones answered here; anything unusual in one of them goes to Node as it came.
+  (tests, model lists, quotas), signing in to the providers that stay on Node
+  and to GLM, which goes by the name of ZCode, or touches the machine (tunnels,
+  CLI tools, MCP, Headroom, updates, the keyring in which Zed keeps its login).
+  `route` in `crates/gateway/src/api/mod.rs` names the ones answered here;
+  anything unusual in one of them goes to Node as it came.
 
 Besides chat, these stay there as well: speech with `edge-tts`, `google-tts`
 (unofficial addresses, asked as a browser would) and `local-device`; speech with
@@ -143,6 +150,17 @@ Towards clients:
 
 Towards providers:
 
+- When a renewed token is refused because the Node process was faster with it,
+  the gateway takes the one Node stored. Requests that need a new token after a
+  refusal at the same time share one.
+- The page where one signs in to xAI is told that `vansrouter` sends the visitor;
+  Node says `cli-proxy-api`.
+- Roles and sign-ins of an AWS profile are asked for through the same proxies as
+  everything else; Amazon's library for Node knows no proxy. The files under
+  `~/.aws` are read again whenever new keys are needed, not once per process, a
+  role's session is called `vansrouter-<time>` unless the profile names it, and a
+  `credential_process` sees the environment of the gateway, without what only the
+  `.env` files hold.
 - The gateway introduces itself as `VansRouter/<version>` where Node sent `node`,
   and leaves out `accept-language`, `sec-fetch-mode`, `pragma` and
   `cache-control`, which Node's `fetch` adds. Zed gets `content-type` once.
@@ -185,7 +203,7 @@ REC_OUT=/tmp/rec npx vitest run --config rust/parity/record.vitest.config.mjs   
 # 2. database: the same random operations on two copies
 ./parity/scenario.sh 800 1 2 3
 
-# 3. whole requests: about 5,300 against a made-up provider, first to Node, then to
+# 3. whole requests: about 5,800 against a made-up provider, first to Node, then to
 #    the gateway; compares answers, provider calls, accounts, usage, records, log
 ./parity/e2e.sh ../.next/standalone "" 24
 #    or some of them, with another program than the release build

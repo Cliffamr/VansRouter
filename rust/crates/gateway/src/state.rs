@@ -11,6 +11,8 @@ use crate::node::Node;
 use crate::proxy::Proxies;
 use crate::reply::Reply;
 use crate::semaphore::Semaphore;
+use crate::api::oauth::Expected;
+use crate::tokens::Renewals;
 use crate::vertex;
 use std::future::Future;
 use std::path::PathBuf;
@@ -34,6 +36,9 @@ pub struct App {
     pub rotations: Rotations,
     pub models: Models,
     pub google: vertex::Known,
+    pub renewals: Renewals,
+    /// Who is signing in at xAI.
+    pub xai: Expected,
     pub node: Node,
     pub logins: Limiter,
 }
@@ -53,6 +58,8 @@ impl App {
             rotations: Rotations::default(),
             models: Models::default(),
             google: vertex::Known::default(),
+            renewals: Renewals::default(),
+            xai: Expected::default(),
             node,
             logins: Limiter::default(),
         }

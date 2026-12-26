@@ -3,6 +3,7 @@
 // signed is checked here, and then replaced by a word for the comparison.
 import crypto from "node:crypto";
 import zlib from "node:zlib";
+import { SECRETS } from "./profiles.mjs";
 
 // ── Amazon ──────────────────────────────────────────────────────────────────
 
@@ -15,23 +16,29 @@ const isNow = (ms) => Math.abs(Date.now() - ms) < 60_000;
 /** For Bedrock: which script to play, for which model and in which format.
  *  The secret key of an account is the text behind `sk-`, the other key all of
  *  it, with `AKIA` or `ASIA` in front. */
-export function amazon({ host, url, headers, raw }) {
+export function amazon(call) {
+  const { host, url } = call;
   if (!/^bedrock-runtime\.[a-z0-9-]+\.amazonaws\.com$/.test(host)) return null;
+  const key = verify(call);
+  const [, , model, action] = url.split("/").map(decodeURIComponent);
+  return { key, model, format: /(^|[./])xai\./.test(model) ? "openai" : "claude", streamed: action === "invoke-with-response-stream" };
+}
+/** Replaces a signature by a word if it is right. Keys of an account are their
+ *  own secret, those of a profile have one of `secrets`. */
+export function verify({ host, url, headers, raw }, secrets = SECRETS) {
   const [, id, day, region, scope, names, signature] = /^AWS4-HMAC-SHA256 Credential=([^/]+)\/(\d+)\/([^/]+)\/(\S+), SignedHeaders=(\S+), Signature=(\w+)$/.exec(headers.authorization) || [];
   const key = (id || "").replace(/^A[KS]IA/, "");
   const time = headers["x-amz-date"] || "";
   const lines = (names || "").split(";").map((n) => `${n}:${String(headers[n]).trim().replace(/\s+/g, " ")}\n`).join("");
   const request = ["POST", url.split("/").map(escape).join("/"), "", lines, names, sha(raw)].join("\n");
   const text = ["AWS4-HMAC-SHA256", time, `${day}/${region}/${scope}`, sha(request)].join("\n");
-  const signer = [day, region, ...(scope || "").split("/")].reduce(hmac, `AWS4${key}`);
-  const right = hmac(signer, text).toString("hex") === signature && host.includes(`.${region}.`) && time.startsWith(day)
-    && isNow(Date.parse(time.replace(/^(....)(..)(..)T(..)(..)(..)Z$/, "$1-$2-$3T$4:$5:$6Z")));
+  const signs = (secret) => hmac([day, region, ...(scope || "").split("/")].reduce(hmac, `AWS4${secret}`), text).toString("hex") === signature;
+  const right = host.includes(`.${region}.`) && time.startsWith(day) && isNow(Date.parse(time.replace(/^(....)(..)(..)T(..)(..)(..)Z$/, "$1-$2-$3T$4:$5:$6Z"))) && [key, ...secrets].some(signs);
   if (right) {
     headers.authorization = headers.authorization.replace(day, "<day>").replace(signature, "<right>");
     headers["x-amz-date"] = "<now>";
   }
-  const [, , model, action] = url.split("/").map(decodeURIComponent);
-  return { key, model, format: /(^|[./])xai\./.test(model) ? "openai" : "claude", streamed: action === "invoke-with-response-stream" };
+  return key;
 }
 
 const u16 = (n) => { const b = Buffer.alloc(2); b.writeUInt16BE(n); return b; };

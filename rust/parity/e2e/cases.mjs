@@ -5,6 +5,9 @@ import { FRAMED, PRIVATE, serviceAccount, userAccount } from "./cloud.mjs";
 import { CLI, dashboard } from "./dashboard.mjs";
 import { PIXEL } from "./media.mjs";
 import { SCRIPTS } from "./mock.mjs";
+import { link, PLACES } from "./linking.mjs";
+import { AMAZON, profiles } from "./profiles.mjs";
+import { PORTAL, renewals } from "./renewal.mjs";
 import { SERVICE, signIn } from "./sign-in.mjs";
 
 const read = (name) => JSON.parse(fs.readFileSync(new URL(`../../crates/core/data/${name}.json`, import.meta.url)));
@@ -683,8 +686,6 @@ add("video/accounts/none", () => [film(undefined), film("xai/x"), film(filmer("o
 add("video/accounts/polled-while-locked", (rows) => { const m = studio(rows, "openrouter", ["e429", "ok"]); const [a, b] = rows.connections.map((c) => c.id); return [film(m), poll("vid-1", a), poll("vid-1", b), poll("vid-1", a)]; });
 add("video/accounts/polled-off", (rows) => { studio(rows, "xai", ["ok"], { isActive: 0 }); builtin(rows, "openai", ["ok"]); return rows.connections.map((c) => poll("vid-1", c.id)); });
 add("video/accounts/polled-waited", (rows) => { studio(rows, "xai", ["ok"], { rateLimitedUntil: later(-5), testStatus: "unavailable", lastError: "Too fast", errorCode: 429, backoffLevel: 2 }); return [poll("vid-1", rows.connections[0].id)]; });
-// Accounts with a token to renew are Node's, also when they are asked how it is going.
-add("video/accounts/polled-in-node", (rows) => { studio(rows, "xai", ["ok"], { authType: "oauth", apiKey: undefined, accessToken: "sk-ok-token", refreshToken: "sk-ok-renew", expiresAt: later(90000) }); return [poll("vid-1", rows.connections[0].id), film(undefined)]; });
 add("video/refused", (rows) => { const m = studio(rows, "openrouter", ["ok"]); return [...["{not json", "", "5", "\"x\""].map((raw) => ({ method: "POST", path: "/v1/videos/generations", raw })), film(7), film({ a: 1 }), film(["x"]), film(m, { x: "y".repeat(9 * 1024 * 1024) }), get("/v1/videos/generations"), get("/v1/videos"), get("/v1/videos/a/b"), { method: "DELETE", path: "/v1/videos/vid-1" }, { method: "OPTIONS", path: "/v1/videos/vid-1" }, { method: "OPTIONS", path: "/v1/videos/edits" }, { method: "POST", path: "/v1/videos/lain", body: {} }]; });
 add("video/keys", (rows) => {
   const m = studio(rows, "openrouter", ["ok"]);
@@ -692,6 +693,8 @@ add("video/keys", (rows) => {
   key(rows, "sk-all"); key(rows, "sk-kind", { allowedKinds: ["video"] }); key(rows, "sk-other", { allowedKinds: ["llm"] }); key(rows, "sk-provider", { allowedProviders: ["xai"] });
   return { settings: LOCKED, steps: [film(m), poll("vid-1", own), { ...film(m), body: undefined, raw: "{rusak" }, ...["nope", "sk-all", "sk-kind", "sk-other", "sk-provider"].flatMap((k) => [film(m, {}, bearer(k)), poll("vid-1", own, "", bearer(k))]), film(m, {}, { ...FAR, "x-api-key": "sk-all" })] };
 });
+
+renewals({ add, account, ask, later, times, combo, film, poll, embed, compatible });
 
 // ── other ways to ask, and small questions ──────────────────────────────────
 
@@ -716,9 +719,10 @@ for (const [id, model] of [["bedrock", CLAUDE], ["bedrock-xai", GROK]]) {
 for (const [name, more] of Object.entries({
   "no-id": { accessKeyId: undefined }, "temporary-bare": { accessKeyId: "ASIAsk-ok" }, temporary: { accessKeyId: "ASIAsk-ok", sessionToken: "  sesi  panjang/+=  " },
   region: { region: "eu-west-1" }, "region-spaces": { region: " eu-west-1\n" }, "region-upper": { region: "EU-WEST-1" }, "region-host": { region: "x.example/" }, "region-empty": { region: "" }, "region-number": { region: 5 }, "region-blank": { region: "  " },
-  profile: { profile: "kerja" }, "profile-odd": { profile: "../x" }, "profile-empty": { profile: "" },
+  "profile-empty": { profile: "" },
 })) for (const [i, stream] of [true, false].entries()) add(`bedrock/account/${name}/${i}`, (rows) => { builtin(rows, "bedrock", ["ok"], { providerSpecificData: more }); return [ask("openai", CLAUDE, { stream })]; });
 add("bedrock/account/no-secret", (rows) => { builtin(rows, "bedrock", ["ok"], { apiKey: "" }); return [ask("openai", CLAUDE)]; });
+profiles({ add, builtin, ask, model: CLAUDE, combo });
 const ARN = "arn:aws:bedrock:us-east-1:123456789012:inference-profile/us.anthropic.claude-opus-4-8";
 ["br/us.anthropic.claude-opus-5", "aws-bedrock/anthropic.claude-x", "us.anthropic.claude-opus-5", "anthropic.claude-3-haiku-20240307-v1:0", "us.xai.grok-4.6", "global.xai.grok-4.6", "brx/xai.grok", "bedrock-grok/xai.grok", "bedrock/us.meta.llama4", "bedrock/us.xai.grok-4.6",
     "bedrock-xai/us.anthropic.claude-opus-5", "bedrock/claude-opus-5", `bedrock/${ARN}`, ARN, "bedrock/anthropic.claude a!'()*~é✓", `${CLAUDE}[1m]`].forEach((m, i) => add(`bedrock/names/${i}`, (rows) => { builtin(rows, "bedrock", ["ok"]); builtin(rows, "bedrock-xai", ["ok"]); return [ask("openai", m)]; }));
@@ -877,5 +881,6 @@ add("models/root", (rows) => { builtin(rows, "deepseek", ["ok"]); return [get("/
 
 dashboard({ add, account, builtin, compatible, combo, key, get, post, later, FAR, models, REGISTRY });
 signIn({ add, account, combo, key, get, post, FAR, CLI });
+link({ add, account, get, post, later, FAR });
 
-export const HOSTS = [...["us-east-1", "eu-west-1"].map((r) => `bedrock-runtime.${r}.amazonaws.com`), "oauth2.googleapis.com", SERVICE, ...new Set([...JSON.stringify([PROVIDERS, MEDIA]).matchAll(/https:\/\/([a-zA-Z0-9.-]+[a-zA-Z0-9])/g)].map((m) => m[1]))];
+export const HOSTS = [...["us-east-1", "eu-west-1"].map((r) => `bedrock-runtime.${r}.amazonaws.com`), "oauth2.googleapis.com", "auth.x.ai", PORTAL, SERVICE, ...PLACES, ...AMAZON, ...new Set([...JSON.stringify([PROVIDERS, MEDIA]).matchAll(/https:\/\/([a-zA-Z0-9.-]+[a-zA-Z0-9])/g)].map((m) => m[1]))];

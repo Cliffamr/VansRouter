@@ -10,7 +10,7 @@ use crate::pump::{self, Pump};
 use crate::reply::{forwarded, Body, Reply};
 use crate::state::{blocking, short, App, Client};
 use crate::trace::{Detail, Trace};
-use crate::{auth, log, media, vertex};
+use crate::{auth, log, media, tokens, vertex};
 use std::sync::Arc;
 use std::time::Duration;
 use tokio_util::sync::CancellationToken;
@@ -476,17 +476,28 @@ async fn streamed(a: &Ask<'_>, p: Prepared, trace: Trace, mut up: Upstream) -> O
 }
 
 /// The other attempt after a 401 or 403, for accounts whose token can be had
-/// again: the service accounts of Google. `None` when it does not help.
+/// again. `None` when it does not help.
 async fn once_more(a: &Ask<'_>, request: &Request<'_>) -> Option<Upstream> {
     let who = a.provider.to_uppercase();
-    let file = if vertex::serves(a.provider) { vertex::service_account(&a.credentials) } else { Value::Null };
-    let token = if file.t() { vertex::token(a.app, &file).await } else { None };
-    let Some(token) = token else {
+    let mut account = a.credentials.clone();
+    let file = if vertex::serves(a.provider) { vertex::service_account(&account) } else { Value::Null };
+    let new = if file.t() {
+        vertex::token(a.app, &file).await.map_or(Value::Null, |(token, ends)| obj! { "accessToken": token, "expiresAt": ends })
+    } else if tokens::is_worth_it(a.provider, &account) {
+        tokens::replace(a.app, a.provider, &account).await
+    } else {
+        Value::Null
+    };
+    if !new.g("accessToken").t() {
         log::warn("TOKEN", format!("{who} | refresh failed"));
         return None;
-    };
+    }
     log::info("TOKEN", format!("{who} | refreshed"));
-    vertex::keep(a.app, &a.credentials, token);
+    tokens::keep(a.app, account.g("connectionId").s(), &new);
+    for (k, v) in new.as_object().into_iter().flatten() {
+        account.set(k, v.clone());
+    }
+    let request = &Request { credentials: &account, ..*request };
     let answer = match executor::ready(a.app, request, a.cancel).await {
         Ok(ready) => executor::execute(a.app, request, &ready, a.cancel).await,
         Err(e) => Err(e),

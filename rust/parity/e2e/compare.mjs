@@ -4,6 +4,8 @@
 import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
+import { settle } from "./linking.mjs";
+import { level } from "./profiles.mjs";
 import { known, tidy } from "./sign-in.mjs";
 
 const SAME_HEADERS = ["content-type", "cache-control", "access-control-allow-origin", "access-control-allow-methods", "access-control-allow-headers", "retry-after", "x-accel-buffering", "x-vansroute-selected-connection-id", "x-request-id", "x-ratelimit-remaining-requests", "location", "content-disposition", "x-9router-connection-id"];
@@ -26,7 +28,7 @@ function plain(value) {
     .replace(/\b(chatcmpl|msg|resp|call|toolu|fc|rs|item|gen|req|cmpl|reasoning|ocgo|ses|auto)[-_](?!mock|abc123|grep1)[A-Za-z0-9_-]{5,}/g, (m, p) => mark(p)(m))
     .replace(/"id": "(<ms>|\d{13}|<date>)-[0-9a-z]{4,10}(-[^"]*)?"/g, '"id": "<id>$2"')
     .replace(/\b1[789]\d{11}\b/g, "<ms>").replace(/\b1[789]\d{8}\b/g, (m) => (m === "1760000000" ? m : "<s>"))
-    .replace(/"expiresIn": 359\d/g, '"expiresIn": 3599')
+    .replace(/"expiresIn": 359\d/g, '"expiresIn": 3599').replace(/"expiresIn": 2\d{8}/g, '"expiresIn": <until 2035>')
     .replace(/"(ttft|total|latencyMs|firstByteMs|duration\w*)": ?\d+/g, '"$1": 0')
     .replace(/((?:response_time|upstream_latency)_ms\\":)\d+/g, "$1<n>")
     .replace(/\b\d+(\.\d+)?m?s\b/g, "<n>s").replace(/\bms=\d+/g, "ms=<n>")
@@ -54,8 +56,8 @@ function unclocked(answer) {
 // Next says so when it cannot pass on an answer that was cut. A circuit breaker
 // opens after five failures in 30 s; if after fewer, it still counts those of the
 // cases before, and how many fall into that time depends on the speed.
-const KNOWN = /\[TOKEN_REFRESH\](?!.*(Vertex|[Gg]oogle|localDb))|\[PENDING\] END \(ERROR\)|\[ClaudeHeaders\]|Bedrock stream read failed: This operation was aborted|failed to pipe response|circuit breaker opened after [1-4] failures/;
-const line = (l) => l.replace(/( ct=\S+.* cl=)(\d+|\?)$/, "$1<n>").replace(/(SSE→JSON failed: TypeError: terminated).*/, "$1").replace(/\[(\[ProviderFailure\] .*)\] undefined$/, "$1").replace(/(Failed to parse JSON from \S+:) (?!terminated|Unexpected end of JSON input).*/, "$1 <why>");
+const KNOWN = /\[TOKEN_REFRESH\] (Retry \d|Attempt \d|All \d retry)|\[PENDING\] END \(ERROR\)|\[ClaudeHeaders\]|Bedrock stream read failed: This operation was aborted|failed to pipe response|circuit breaker opened after [1-4] failures/;
+const line = (l) => l.replace(/(proactively \{"provider":"[\w-]+","expiresIn":)-?\d+/, "$1<n>").replace(/( ct=\S+.* cl=)(\d+|\?)$/, "$1<n>").replace(/(SSE→JSON failed: TypeError: terminated).*/, "$1").replace(/\[(\[ProviderFailure\] .*)\] undefined$/, "$1").replace(/(Failed to parse JSON from \S+:) (?!terminated|Unexpected end of JSON input).*/, "$1 <why>");
 /** Requests that run side by side finish in any order. */
 const ordered = (list) => {
   const key = (x) => JSON.stringify(x).replace(/\d{4}-\d\d-\d\dT[\d:.]+Z|\[\d\d:\d\d:\d\d\]|\b1[789]\d{8,11}\b|\d+ms|"(id|ttft|total)":("[^"]*"|\d+)/g, "");
@@ -78,6 +80,8 @@ const BETTER = [
   [/^dashboard\/quota\/codex-new$/, (r) => r.answers.every((a) => a.status === 200 && a.body.includes("dari@token.id")), ["by", "log"]],
   // Node stumbles over an address that is not there.
   [/^dashboard\/sign-in\/oidc\/noplace$/, (r) => r.answers.filter((a) => JSON.stringify([a.headers, a.body]).replaceAll("%20", " ").includes("The OpenID service names no token endpoint")).length === 2, ["calls", "records", "log", "by"]],
+  // Node leaves the old end of a token with the new one.
+  [/^renewal\/video\/refused(-still)?$/, (r) => r.accounts.every((a) => a.data.expiresIn === 3600), ["answers", "calls", "usage", "log"]],
   [/^search\/own-address\/moved-inside$/, (r) => r.answers[0].status === 502 && r.answers[0].body.includes("Blocked URL: private IP") && r.calls.length === 1, ["usage"]],
 ];
 /** Node sends the text "[object FormData]" to Cloudflare in place of the form:
@@ -85,12 +89,22 @@ const BETTER = [
 const FORMLESS = (c) => c.body === "[object FormData]";
 /** A minute after its start Node looks for news in the public model catalogue. */
 const CATALOGUE = (c) => c.host === "models.dev" && c.headers.accept === "application/json";
+/** Two parts of Node ask xAI once each where to go, whoever needs it first. */
+const DIRECTIONS = (c) => c.host === "auth.x.ai" && c.url === "/.well-known/openid-configuration";
 /** Combo members the gateway asks Node for arrive there as requests of their own,
  *  and what both print about them can come in any order. */
 const ASKED = /^combo\/(node|unknown)-member/;
 const PARALLEL = /^(combo\/(fusion|timeout|(node|unknown)-member)|key\/|(dashboard\/)?models\/)|^dashboard\/(login\/|keys\/use$)|^refused\/methods$|^provider\/kimchi\/|\/keys$/;
+/** With a new key for the models, Node also writes the proxy it picked for this
+ *  one request to the account. */
+const PICKED = ["connectionProxyEnabled", "connectionProxyUrl", "connectionNoProxy", "connectionProxyPoolId", "vercelRelayUrl", "proxyPoolId", "noFitPool", "strictProxy"];
+const unpicked = ({ data: { providerSpecificData: own, ...data }, ...a }) => ({ ...a, data: { ...data, providerSpecificData: own && Object.fromEntries(Object.entries(own).filter(([k]) => !PICKED.includes(k))) } });
 function view(r, name) {
-  r = { ...r, calls: r.calls.filter((c) => !CATALOGUE(c)) };
+  r = { ...r, calls: r.calls.filter((c) => !CATALOGUE(c) && !DIRECTIONS(c)) };
+  // An end that is no time is `null` there, and here not written down.
+  if (/^dashboard\/link\/code\/cline-flawed$/.test(name)) r = { ...r, accounts: r.accounts.map(({ data: { expiresIn, ...data }, ...a }) => ({ ...a, data: { ...data, ...(expiresIn === null ? {} : { expiresIn }) } })) };
+  if (/^bedrock\/profile\//.test(name)) r = level(r);
+  if (/^renewal\/nous\//.test(name)) r = { ...r, accounts: r.accounts.map(unpicked) };
   if (PARALLEL.test(name)) r = { ...r, calls: ordered(r.calls), usage: ordered(r.usage), details: ordered(r.details), log: ordered(r.log) };
   // Whether a stream ends before or after the combo says it began is chance.
   if (/^(combo\/|gemini\/names)/.test(name)) r = { ...r, log: [...r.log.filter((l) => !/\[COMBO\] Model \S+ succeeded/.test(l.line)), ...r.log.filter((l) => /\[COMBO\] Model \S+ succeeded/.test(l.line))] };
@@ -104,13 +118,14 @@ function view(r, name) {
   const cookies = (a) => (a.headers["set-cookie"] ? { location: a.headers.location && known(a.headers.location, a.headers["set-cookie"]), "set-cookie": a.headers["set-cookie"].map((c) => tidy(c, a.at)).sort() } : {});
   const drop = (h) => Object.fromEntries(Object.entries(h).filter(([k]) => !CALL_NOISE.includes(k)).sort());
   return {
-    answers: r.answers.map((a) => ({ status: a.status, how: a.how, headers: { ...pick(a.headers, SAME_HEADERS), ...length(a.headers), ...cookies(a) }, body: (a.at ? unclocked(a) : a.body).split("\n") })),
+    answers: r.answers.map((a) => ({ status: a.status, how: a.how, headers: { ...pick(a.headers, SAME_HEADERS), ...length(a.headers), ...cookies(a) }, body: settle(a.at ? unclocked(a) : a.body).split("\n") })),
     ...(r.answers.some((a) => a.by) ? { by: r.answers.map((a) => a.by) } : {}),
     calls: r.calls.map((c) => ({ ...c, headers: drop(c.headers) })),
     accounts: r.accounts,
     usage: r.usage,
     details: r.details,
     records: r.records,
+    ...(r.files ? { files: r.files } : {}),
     log: { stdout: log("stdout"), stderr: log("stderr") },
   };
 }
