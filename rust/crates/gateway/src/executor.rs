@@ -1,8 +1,11 @@
 //! The provider call: port of `executors/{base,default,azure,ollama-local,xiaomi-tokenplan}.js`.
 
+use crate::bedrock::{self, Frames};
 use crate::http::{self, Call, Failed, Headers, Http, Route};
-use crate::log;
+use crate::kinds::wire;
 use crate::reply::Chunks;
+use crate::state::App;
+use crate::{log, vertex};
 use bytes::Bytes;
 use std::collections::VecDeque;
 use std::sync::Arc;
@@ -25,7 +28,7 @@ const VERSION: &str = env!("CARGO_PKG_VERSION");
 const IN_NODE: &[&str] = &[
     "kimchi", "codex", "github", "kiro", "cursor", "cu", "qoder", "gemini-cli", "grok-cli", "gcli", "gb", "iflow", "qwen",
     "devin-cli", "minimax-code", "minimax-code-global", "grok-web", "perplexity-web", "muse-spark-web", "commandcode",
-    "opencode-go", "opencode-zen", "ocz", "vertex", "vertex-partner", "bedrock", "br", "bedrock-xai", "brx", "mmf", "zc",
+    "opencode-go", "opencode-zen", "ocz", "mmf", "zc",
 ];
 /// Whether this program can talk to the provider itself.
 pub fn is_native(provider: &str) -> bool {
@@ -33,6 +36,19 @@ pub fn is_native(provider: &str) -> bool {
         return true;
     }
     tables::provider(provider).t() && !IN_NODE.contains(&provider) && !tables::node_only(provider)
+}
+
+/// Whether this program can sign in with an account. Tokens that have to be
+/// refreshed are Node's business, and so is what only a library there can read.
+pub fn can_sign_in(provider: &str, account: &Value) -> bool {
+    if account.g("refreshToken").t() {
+        return false;
+    }
+    if vertex::serves(provider) {
+        return vertex::is_readable(account);
+    }
+    let profile = bedrock::serves(provider) && account.g("providerSpecificData").g("profile").t();
+    !profile && !account.g("expiresAt").t()
 }
 
 /// `PROVIDERS[provider] || PROVIDERS.openai`
@@ -479,10 +495,12 @@ pub struct Upstream {
     /// How reading ended, if not with the end of the answer.
     broken: Option<Failed>,
     url: String,
+    /// Bedrock streams binary frames; whoever reads them here gets events.
+    frames: Option<Frames>,
 }
 impl Upstream {
     pub fn new(r: reqwest::Response, url: &str) -> Self {
-        Upstream { status: r.status().as_u16(), headers: r.headers().clone(), head: VecDeque::new(), rest: Some(r), broken: None, url: url.to_owned() }
+        Upstream { status: r.status().as_u16(), headers: r.headers().clone(), head: VecDeque::new(), rest: Some(r), broken: None, url: url.to_owned(), frames: None }
     }
     pub fn ok(&self) -> bool {
         (200..300).contains(&self.status)
@@ -494,10 +512,31 @@ impl Upstream {
     pub fn unread(&mut self, chunk: Bytes) {
         self.head.push_front(chunk);
     }
+    /// The same answer as server-sent events. Its headers are no longer those of
+    /// the provider.
+    fn as_events(mut self, frames: Frames) -> Self {
+        self.headers.clear();
+        self.headers.insert(reqwest::header::CONTENT_TYPE, reqwest::header::HeaderValue::from_static("text/event-stream"));
+        self.frames = Some(frames);
+        self
+    }
     pub async fn chunk(&mut self) -> Result<Option<Bytes>, Failed> {
-        if let Some(c) = self.head.pop_front() {
-            return Ok(Some(c));
+        loop {
+            if let Some(c) = self.head.pop_front() {
+                return Ok(Some(c));
+            }
+            if self.frames.as_ref().is_some_and(Frames::is_over) {
+                return Ok(None);
+            }
+            let came = self.receive().await;
+            let Some(frames) = &mut self.frames else { return came };
+            self.head.extend(frames.next(came));
+            if frames.is_over() {
+                self.rest = None;
+            }
         }
+    }
+    async fn receive(&mut self) -> Result<Option<Bytes>, Failed> {
         if let Some(r) = &mut self.rest {
             let ended = |cause| Some(Failed { message: "terminated".into(), cause });
             match tokio::time::timeout(http::SILENCE, r.chunk()).await {
@@ -559,15 +598,24 @@ pub struct Ready {
     pub body: Arc<Value>,
     /// The client's request afterwards, if the provider speaks the same format.
     pub seen: Arc<Value>,
-    url: String,
-    headers: Headers,
-    text: Bytes,
+    pub url: String,
+    pub headers: Headers,
+    pub text: Bytes,
 }
-pub fn ready(r: &Request<'_>) -> Result<Ready, Failed> {
+pub async fn ready(app: &App, r: &Request<'_>, cancel: &CancellationToken) -> Result<Ready, Thrown> {
+    if bedrock::serves(r.provider) {
+        return Ok(bedrock::ready(r)?);
+    }
+    if vertex::serves(r.provider) {
+        return tokio::select! {
+            () = cancel.cancelled() => Err(Thrown::Aborted),
+            ready = vertex::ready(app, r) => Ok(ready?),
+        };
+    }
     let url = build_url(r.provider, r.model, r.stream, r.credentials)?;
     let Sending { body, seen } = transform(r.provider, r.model, r.body.clone(), r.stream, &url, r.credentials);
     let headers = build_headers(r.provider, r.model, r.stream, r.credentials);
-    let text = Bytes::from(js::to_utf8(&js::stringify(&body)).into_owned());
+    let text = wire::text(&body);
     let body = Arc::new(body);
     Ok(Ready { seen: seen.map_or_else(|| body.clone(), Arc::new), body, url, headers, text })
 }
@@ -623,6 +671,22 @@ async fn send(http: &Http, r: &Request<'_>, ready: &Ready, cancel: &Cancellation
     }
 }
 
+/// Without other attempts, the way the executors of Bedrock and Vertex do it.
+async fn once(app: &App, r: &Request<'_>, ready: &Ready, cancel: &CancellationToken) -> Result<Upstream, Thrown> {
+    let mut call = Call::post(&ready.url, ready.headers.clone(), ready.text.clone(), r.route);
+    let signed = bedrock::serves(r.provider);
+    call.redirects = !signed;
+    // Vertex may take as long as it wants to begin.
+    let limit = if signed { connect_timeout(r.provider) } else { Duration::MAX };
+    let answer = tokio::select! {
+        () = cancel.cancelled() => return Err(Thrown::Aborted),
+        answer = tokio::time::timeout(limit, wire::send(app, call)) => answer,
+    };
+    let late = "Bedrock fetch connect timeout";
+    let up = answer.unwrap_or_else(|_| Err(Failed { message: late.into(), cause: Some(late.into()) }))?;
+    Ok(if signed && r.stream && up.ok() { up.as_events(Frames::new(r.provider)) } else { up })
+}
+
 /// Some servers answer 200 with an error in the text; those are worth another try.
 async fn transient_error(up: &mut Upstream) -> Option<String> {
     let mut read = Vec::new();
@@ -644,7 +708,10 @@ async fn transient_error(up: &mut Upstream) -> Option<String> {
     hit
 }
 
-pub async fn execute(http: &Http, r: &Request<'_>, ready: &Ready, cancel: &CancellationToken) -> Result<Upstream, Thrown> {
+pub async fn execute(app: &App, r: &Request<'_>, ready: &Ready, cancel: &CancellationToken) -> Result<Upstream, Thrown> {
+    if bedrock::serves(r.provider) || vertex::serves(r.provider) {
+        return once(app, r, ready, cancel).await;
+    }
     let most = match r.accounts {
         5.. => 1,
         3.. => 2,
@@ -652,7 +719,7 @@ pub async fn execute(http: &Http, r: &Request<'_>, ready: &Ready, cancel: &Cance
     };
     let mut attempt = 0;
     loop {
-        let mut up = send(http, r, ready, cancel).await?;
+        let mut up = send(&app.http, r, ready, cancel).await?;
         attempt += 1;
         if attempt >= most || r.stream || !up.ok() {
             return Ok(up);

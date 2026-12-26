@@ -3,6 +3,7 @@
 
 mod api;
 pub mod auth;
+mod bedrock;
 pub mod chat;
 pub mod combo;
 pub mod core;
@@ -27,3 +28,4 @@ pub mod semaphore;
 pub mod server;
 pub mod state;
 pub mod trace;
+mod vertex;

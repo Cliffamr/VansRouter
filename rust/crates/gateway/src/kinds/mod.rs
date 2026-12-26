@@ -16,7 +16,7 @@ mod web;
 pub mod wire;
 
 use crate::combo::{self, strategy_of, Target};
-use crate::executor::Upstream;
+use crate::executor::{self, Upstream};
 use crate::http::{self, Call, Failed, Headers, Route};
 use crate::reply::Reply;
 use crate::state::{blocking, App, Client, Job, Later};
@@ -126,7 +126,7 @@ fn is_ours(db: &Db, kind: Kind, provider: &str, model: &str) -> vr_store::Result
         return Ok(false);
     }
     let all = connections::list(db, Some(tables::resolve_provider_id(provider)), Some(true))?;
-    Ok(!all.iter().any(|c| c.g("refreshToken").t() || c.g("expiresAt").t()))
+    Ok(all.iter().all(|c| executor::can_sign_in(provider, c)))
 }
 /// Whether to answer this request here instead of passing it on to Node.
 pub fn is_served_here(app: &App, settings: &Value, kind: Kind, body: &Value) -> bool {

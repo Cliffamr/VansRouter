@@ -29,6 +29,8 @@ url.workspace = true
 hyper-util.workspace = true
 chrono.workspace = true
 unicode-normalization.workspace = true
+crc32fast.workspace = true
+ring.workspace = true
 
 # musl's own allocator is several times slower with many threads. Huge pages would
 # take several times the memory.

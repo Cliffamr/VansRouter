@@ -31,7 +31,7 @@ pub fn is_ours(db: &Db, provider: &str) -> Result<bool> {
         return Ok(false);
     }
     let all = connections::list(db, Some(tables::resolve_provider_id(provider)), Some(true))?;
-    Ok(!all.iter().any(|c| c.g("refreshToken").t() || c.g("expiresAt").t()))
+    Ok(all.iter().all(|c| executor::can_sign_in(provider, c)))
 }
 /// Whether a model is served here; a combo is as soon as one of its models is.
 /// `Err` when it must be left to Node as a whole.

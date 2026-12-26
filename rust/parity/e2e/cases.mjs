@@ -1,6 +1,7 @@
 // The requests that are sent to both servers. Each case brings its own rows
 // (nodes, accounts, combos, keys), which are removed again afterwards.
 import fs from "node:fs";
+import { FRAMED, PRIVATE, serviceAccount, userAccount } from "./cloud.mjs";
 import { dashboard } from "./dashboard.mjs";
 import { PIXEL } from "./media.mjs";
 import { SCRIPTS } from "./mock.mjs";
@@ -86,8 +87,15 @@ const KINDS = {
 export function account(provider, script, more = {}) {
   const { name, priority = 1, isActive = 1, authType = "apikey", email = null, ...data } = more;
   const id = uuid();
+  // The made-up Amazon learns from this what to answer.
+  if (/^bedrock/.test(provider)) data.providerSpecificData = { accessKeyId: `AKIAsk-${script}`, ...data.providerSpecificData };
   return { id, provider, authType, name: name ?? `akun-${id.slice(-3)}`, email, priority, isActive, data: { apiKey: `sk-${script}`, testStatus: "active", ...data } };
 }
+/** How somebody signs in at Google. A server remembers their tokens, so each case
+ *  has its own accounts there. */
+const signed = (script, more) => ({ apiKey: serviceAccount(`${script}-${uuid().slice(-6)}`, more) });
+const person = (script, more) => ({ apiKey: userAccount(`${script}-${uuid().slice(-6)}`, more) });
+const place = (projectId, location) => ({ providerSpecificData: { projectId, location } });
 /** A compatible provider with one account per script. Returns its prefix. */
 function compatible(rows, kind, scripts, more = {}) {
   const [type, stem, extra] = KINDS[kind];
@@ -161,7 +169,7 @@ for (const id of Object.keys(PROVIDERS)) {
     });
   }
 }
-for (const id of ["gemini", "ollama", "perplexity-agent", "deepseek", "glm"]) {
+for (const id of ["gemini", "ollama", "perplexity-agent", "deepseek", "glm", "vertex", "bedrock", "bedrock-xai"]) {
   for (const client of CLIENTS) {
     for (const script of [...SCRIPTS.says, ...SHAPES, "e401", "e500", "e503", "e400ctx"]) {
       for (const stream of [true, false]) {
@@ -223,6 +231,7 @@ accounts("locked-then-asked", ["e500"], (p, s) => times(2, ask("openai", `${p}/m
 accounts("network", ["reset0", "ok"], one);
 accounts("early-end", ["early", "ok"], one);
 accounts("early-end-twice", ["early2", "ok"], one);
+for (const [name, end] of Object.entries({ "ends-in-a-line": "\n", "ends-in-spaces": " \t\r\n", "latin": "-\u00e9", "other-letters": "-\u2713", "two-lines": "-a\nb", "nothing-letter": "-\u0000", "tab": "-a\tb" })) accounts(`key/${name}`, [["ok", { apiKey: `sk-ok${end}` }]], one);
 accounts("own-model-name", ["ok"], (p, s, rows, id) => [ask("openai", `${id}/m-1`, { stream: s }), ask("openai", `${p}/a/b:free`, { stream: s }), ask("openai", ` ${p}/m-1 `, { stream: s }), ask("openai", `${p}/m-1[1m]`, { stream: s })]);
 accounts("one-at-a-time", [["ok", { maxConcurrent: 1 }], "ok"], one);
 accounts("disconnect-before", ["slowhead", "ok"], (p, s) => [{ ...ask("openai", `${p}/m-1`, { stream: s }), leave: 0 }]);
@@ -639,6 +648,25 @@ for (const id of ["xai", "openrouter"]) {
   });
   for (const script of ["odd", "other", "leak-rahasia-panjang", ...BROKEN]) add(`video/answer/${id}/${script}`, (rows) => { const m = studio(rows, id, [script]); return [film(m), poll("vid-1", rows.connections[0].id), film(m)]; });
 }
+// Google's Veo.
+const veo = "vertex/veo-3.1-generate-preview";
+const operation = (script, more = {}) => Buffer.from(Object.entries({ projects: "proyek-uji", locations: "us-central1", publishers: "google", models: "veo-3.1-generate-preview", operations: `op-${script}`, ...more }).flat().join("/")).toString("base64url");
+const google_ = (name, make, steps) => add(`video/google/${name}`, (rows) => { rows.connections.push(account("vertex", "ok", make())); return steps(rows.connections[0].id); });
+const RENDER = { n: 2, duration: "8", aspect_ratio: "16:9", resolution: "1080p", seed: 0, negative_prompt: "kabur", storage_uri: "gs://x/y", generate_audio: 1, user: "u" };
+google_("bodies", () => signed("ok"), () => [
+  {}, RENDER, { duration: null, seed: null, generate_audio: null, aspect_ratio: "" }, { duration: "panjang", generate_audio: "" }, { image: INLINE }, { image_url: "gs://x/a.png" }, { image: "https://x.example/a.png" }, { image: { gcsUri: "gs://x/b.png" }, video: { gcsUri: "gs://x/c.mp4" } }, { image: ["a"], video: ["b"] }, { image: 5, video: "x" },
+  { prompt: "" }, { prompt: undefined }, { prompt: "", image: INLINE }, { prompt: null, image: "", image_url: INLINE }, { prompt: { a: 1 } }, { image: "data:image/png;base64,a\nb" }, { image: "data:image/png,x" },
+].map((more) => film(veo, more)));
+google_("ways", () => signed("ok"), (own) => [film(veo, {}, {}, "edits"), film(veo, {}, {}, "extensions"), film("vertex/veo/../x"), film("vertex/a b"), film("vx/veo-2.0-generate-001", {}, { "idempotency-key": "k-1", "x-connection-id": own }), film("vertex/bukan-film"), film("vertex/"), film("veo-3.0-generate-001"), film("vertex"),
+  { method: "POST", path: "/v1/videos/generations", headers: { "content-type": "application/json;x" }, raw: `{"model":"${veo}","prompt":"a","prompt":"b"}` }]);
+for (const script of ["ok", "pending", "failed", "samples", "none", "hole", "notalist", "odd", ...BROKEN]) google_(`answer/${script}`, () => signed(script), (own) => [poll(operation(script), own), film(veo)]);
+google_("ids", () => signed("ok"), (own) => ["vid-1", "%00", operation("a/b"), operation("a", { projects: "../x" }), operation("a", { models: "x y" }), `${operation("ok")}=`, `${operation("ok")}%20`, operation("ok".repeat(500)), Buffer.from("projects/a").toString("base64url"), operation("ok", { projects: "lain", locations: "eu" }), "é"].map((id) => poll(id, own)));
+google_("polled", () => signed("ok"), (own) => [poll(operation("ok"), own, "?provider=vertex"), poll(operation("ok"), own, "?provider=xai"), poll(operation("ok"))]);
+for (const [name, make] of Object.entries({
+  key: () => place("proyek-ku"), "key-without-project": () => ({}), token: () => ({ apiKey: undefined, accessToken: "sk-ok-1", ...place("proyek-ku", "europe-west4") }), "token-own-project": () => ({ apiKey: undefined, accessToken: "sk-ok-1", projectId: "p-1", ...place("p-2") }),
+  "token-to-renew": () => ({ apiKey: undefined, accessToken: "sk-ok-1", refreshToken: "sk-ok-2", ...place("p-2") }), person: () => person("ok", { quota_project_id: "p" }), "service-place": () => ({ ...signed("ok"), ...place("lain", "asia-southeast2") }), "service-bad": () => signed("tokenbad"),
+  "service-rare": () => signed("ok", { private_key: PRIVATE.rare }), "project-odd": () => signed("ok", { project_id: "a/b" }), "place-odd": () => ({ ...signed("ok"), ...place(undefined, "x/../y") }), "place-number": () => ({ ...signed("ok"), ...place(undefined, 5) }), "again": () => signed("e401"),
+})) google_(`account/${name}`, make, (own) => [film(veo), poll(operation("ok"), own)]);
 add("video/unnamed", (rows) => { studio(rows, "xai", ["ok"]); return [film(undefined), film(""), film(null), film(filmer("xai")), film("tidak-dikenal"), film(0), { ...film("x"), raw: "null", body: undefined }, { ...film("x"), raw: "[1]", body: undefined }, { ...film("x"), raw: " { \"prompt\" : \"x\" , \"n\": 1.0 } ", body: undefined }]; });
 add("video/forms", (rows) => {
   studio(rows, "xai", ["ok"]); studio(rows, "openrouter", ["ok"]);
@@ -674,6 +702,76 @@ function apart(name, script, steps, build) {
   parts.forEach((part, i) => add(parts.length > 1 ? `${name}/${i}` : name, (rows) => part.map(build(rows))));
 }
 const FAILING = /^(e\d|quota|policy|billing|badjson|html|plain|nobody|reset0|cut0)/;
+
+// Amazon: what is signed with, and what can be wrong with binary streams.
+const CLAUDE = "bedrock/us.anthropic.claude-sonnet-4-5-20250929-v1:0";
+const GROK = "bedrock-xai/us.xai.grok-4.6";
+for (const [id, model] of [["bedrock", CLAUDE], ["bedrock-xai", GROK]]) {
+  for (const client of CLIENTS) for (const script of FRAMED) add(`bedrock/frames/${id}/${client}/${script}`, (rows) => { builtin(rows, id, [script]); return [ask(client, model, { stream: true })]; });
+  for (const [i, stream] of [true, false].entries()) add(`bedrock/moved/${id}/${i}`, (rows) => { builtin(rows, id, ["moved"]); return [ask("openai", model, { stream })]; });
+  add(`bedrock/next/${id}`, (rows) => { builtin(rows, id, ["e429", "e401", "ok"]); return times(3, ask("openai", model, { stream: true })); });
+  add(`bedrock/left/${id}`, (rows) => { builtin(rows, id, ["hang"]); return [{ ...ask("openai", model, { stream: true }), leave: 300 }]; });
+}
+for (const [name, more] of Object.entries({
+  "no-id": { accessKeyId: undefined }, "temporary-bare": { accessKeyId: "ASIAsk-ok" }, temporary: { accessKeyId: "ASIAsk-ok", sessionToken: "  sesi  panjang/+=  " },
+  region: { region: "eu-west-1" }, "region-spaces": { region: " eu-west-1\n" }, "region-upper": { region: "EU-WEST-1" }, "region-host": { region: "x.example/" }, "region-empty": { region: "" }, "region-number": { region: 5 }, "region-blank": { region: "  " },
+  profile: { profile: "kerja" }, "profile-odd": { profile: "../x" }, "profile-empty": { profile: "" },
+})) for (const [i, stream] of [true, false].entries()) add(`bedrock/account/${name}/${i}`, (rows) => { builtin(rows, "bedrock", ["ok"], { providerSpecificData: more }); return [ask("openai", CLAUDE, { stream })]; });
+add("bedrock/account/no-secret", (rows) => { builtin(rows, "bedrock", ["ok"], { apiKey: "" }); return [ask("openai", CLAUDE)]; });
+const ARN = "arn:aws:bedrock:us-east-1:123456789012:inference-profile/us.anthropic.claude-opus-4-8";
+["br/us.anthropic.claude-opus-5", "aws-bedrock/anthropic.claude-x", "us.anthropic.claude-opus-5", "anthropic.claude-3-haiku-20240307-v1:0", "us.xai.grok-4.6", "global.xai.grok-4.6", "brx/xai.grok", "bedrock-grok/xai.grok", "bedrock/us.meta.llama4", "bedrock/us.xai.grok-4.6",
+    "bedrock-xai/us.anthropic.claude-opus-5", "bedrock/claude-opus-5", `bedrock/${ARN}`, ARN, "bedrock/anthropic.claude a!'()*~é✓", `${CLAUDE}[1m]`].forEach((m, i) => add(`bedrock/names/${i}`, (rows) => { builtin(rows, "bedrock", ["ok"]); builtin(rows, "bedrock-xai", ["ok"]); return [ask("openai", m)]; }));
+add("bedrock/combo", (rows) => { builtin(rows, "bedrock", ["e429"]); builtin(rows, "bedrock-xai", ["tools"]); combo(rows, "gabung", [CLAUDE, GROK]); return CLIENTS.flatMap((c) => [true, false].map((stream) => ask(c, "gabung", { stream, size: "rich" }))); });
+
+// Google Vertex: how an account signs in, and where the request goes.
+const FLASH = "vertex/gemini-2.5-flash";
+const PARTNER = "vertex-partner/zai-org/glm-5-maas";
+for (const [id, model] of [["vertex", FLASH], ["vertex-partner", PARTNER]]) {
+  const as = (name, make, steps) => {
+    const one = (steps, end = "") => add(`vertex/${id}/${name}${end}`, (rows) => { rows.connections.push(account(id, "ok", make())); return steps(model); });
+    if (steps) one(steps);
+    else for (const stream of [true, false]) one((m) => [ask("openai", m, { stream })], stream ? "/stream" : "/json");
+  };
+  as("key/bare", () => ({ apiKey: `sk-ok-${uuid()}` }));
+  as("key/project", () => place("proyek-ku"));
+  as("key/project-place", () => place("proyek-ku", "europe-west4"));
+  as("key/place", () => ({ apiKey: `sk-ok-${uuid()}`, ...place(undefined, "europe-west4") }));
+  as("key/no-project", () => ({ apiKey: `sk-noproject-${uuid()}` }));
+  as("key/in-a-list", () => ({ apiKey: `sk-inalist-${uuid()}` }));
+  as("key/odd-letters", () => ({ apiKey: "sk-ok-a b&c=d#e%20\u00e9", ...place("proyek-ku") }));
+  as("service", () => signed("ok"));
+  as("service/place", () => ({ ...signed("ok"), ...place("lain", "asia-southeast2") }));
+  as("service/think", () => signed("think"), (m) => CLIENTS.flatMap((c) => [true, false].map((stream) => ask(c, m, { stream, size: "rich" }))));
+  as("service/lines-as-text", () => signed("ok", { private_key: PRIVATE.usual.replaceAll("\n", "\\n") }));
+  as("service/rare-key", () => signed("ok", { private_key: PRIVATE.rare }));
+  as("service/old-key", () => signed("ok", { private_key: PRIVATE.old }));
+  as("service/broken-key", () => signed("ok", { private_key: PRIVATE.usual.replace(/[A-Z]{2}/g, "*") }));
+  as("service/no-key", () => signed("ok", { private_key: "" }));
+  as("service/no-project", () => ({ ...signed("ok", { project_id: undefined }), ...place("proyek-ku") }));
+  as("service/project-number", () => signed("ok", { project_id: 12345 }));
+  for (const how of ["bad", "none", "text", "gone", "brief", "words", "endless"]) as(`service/token-${how}`, () => signed(`token${how}-ok`));
+  // Refused once, or for good: the account gets a new token, and one more try.
+  for (const script of ["expired", "e401", "e403", "reset"]) as(`service/again/${script}`, () => signed(script));
+  as("person", () => person("ok", { quota_project_id: "proyek-ku" }));
+  as("person/own-project", () => ({ ...person("ok"), ...place("proyek-lain") }));
+  as("person/no-project", () => person("ok"));
+  as("person/refused", () => person("e401", { quota_project_id: "p" }));
+  as("person/odd", () => ({ apiKey: JSON.stringify({ type: "authorized_user", client_id: 7, client_secret: true, refresh_token: "sk-ok-1", quota_project_id: 5 }) }));
+  for (const how of ["bad", "none", "text", "gone", "brief", "words", "endless"]) as(`person/token-${how}`, () => person(`token${how}-ok`, { quota_project_id: "p" }));
+  as("token", () => ({ apiKey: undefined, accessToken: "sk-ok-1", ...place("proyek-ku") }));
+  as("token/ends", () => ({ apiKey: undefined, accessToken: "sk-ok-1", expiresAt: later(90000), ...place("proyek-ku") }));
+  as("service/twice", () => signed("ok"), (m) => times(2, ask("openai", m)));
+  as("service/twice-brief", () => signed("tokenbrief-ok"), (m) => times(2, ask("openai", m)));
+  as("person/twice", () => person("ok", { quota_project_id: "p" }), (m) => times(2, ask("openai", m)));
+  as("token/no-project", () => ({ apiKey: undefined, accessToken: "sk-ok-1" }));
+  as("token/to-renew", () => ({ apiKey: undefined, accessToken: "sk-ok-1", refreshToken: "sk-ok-2", expiresAt: later(90000), ...place("proyek-ku") }));
+  as("json/broken", () => ({ apiKey: "{\"type\": \"service_account\", ", ...place("proyek-ku") }));
+  as("moved", () => ({ apiKey: "sk-moved", ...place("proyek-ku") }));
+  as("left", () => ({ apiKey: "sk-hang", ...place("proyek-ku") }), (m) => [{ ...ask("openai", m, { stream: true }), leave: 300 }]);
+}
+["vertex/gemini-4-argon", "vx/gemini-3.1-pro-preview", "vertex/tidak/ada", "vertex/a b?c#d", "vxp/deepseek-ai/deepseek-v3.2-maas"].forEach((m, i) => add(`vertex/models/${i}`, (rows) => { rows.connections.push(account(i === 4 ? "vertex-partner" : "vertex", "", signed("ok"))); return [ask("openai", m)]; }));
+add("vertex/next", (rows) => { builtin(rows, "vertex", ["e429", "x", "ok"]); rows.connections[1].data.apiKey = serviceAccount("tokenbad-next"); return times(3, ask("openai", FLASH, { stream: true })); });
+add("vertex/combo", (rows) => { rows.connections.push(account("vertex", "", signed("e429")), account("vertex-partner", "", signed("tools"))); combo(rows, "gabung", [FLASH, PARTNER]); return CLIENTS.flatMap((c) => [true, false].map((stream) => ask(c, "gabung", { stream, size: "rich" }))); });
 
 // Google's format.
 const google = (model, { stream = false, query = "", headers, raw, ...body } = {}) => ({ ...post(`/v1beta/models/${model}:${stream ? "streamGenerateContent" : "generateContent"}${query}`, { contents: [{ role: "user", parts: [{ text: "Halo" }] }], ...body }, headers), ...(raw === undefined ? {} : { body: undefined, raw }) });
@@ -778,4 +876,4 @@ add("models/root", (rows) => { builtin(rows, "deepseek", ["ok"]); return [get("/
 
 dashboard({ add, account, builtin, compatible, combo, key, get, post, later, FAR, models, REGISTRY });
 
-export const HOSTS = [...new Set([...JSON.stringify([PROVIDERS, MEDIA]).matchAll(/https:\/\/([a-zA-Z0-9.-]+[a-zA-Z0-9])/g)].map((m) => m[1]))];
+export const HOSTS = [...["us-east-1", "eu-west-1"].map((r) => `bedrock-runtime.${r}.amazonaws.com`), "oauth2.googleapis.com", ...new Set([...JSON.stringify([PROVIDERS, MEDIA]).matchAll(/https:\/\/([a-zA-Z0-9.-]+[a-zA-Z0-9])/g)].map((m) => m[1]))];

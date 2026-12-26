@@ -23,6 +23,7 @@ processes use the same SQLite database.
 | Translator: OpenAI, Responses, Claude, Gemini, Vertex, Ollama, CommandCode | `open-sse/translator` | done |
 | Token savers: RTK, Headroom, Caveman, Ponytail, custom prompts | `open-sse/rtk` | done |
 | Chat pipeline, streaming, fallback, combos | `open-sse/handlers`, `services`, `src/sse` | done for API-key providers |
+| Amazon Bedrock (signed requests, binary streams), Google Vertex (keys, service accounts, `gcloud` logins, Veo) | `open-sse/executors`, `shared`, `utils/aws*`, `handlers/videoProviders` | done |
 | Database, API keys, usage | `src/lib/db` | done |
 | `/v1/chat/completions`, `/v1/messages`, `/v1/responses` (and `/compact`), `/codex/*`, `/v1/models` | `src/app/api/v1` | done |
 | `/v1beta/models` (Google's format), `/v1/api/chat` (Ollama's), `/v1/messages/count_tokens`, `/v1/models/info`, `OPTIONS` | `src/app/api/v1`, `v1beta` | done |
@@ -77,6 +78,9 @@ processes on one database need. Without them nothing changes in Node.
 - providers that stay on Node (below), OAuth connections with a refresh token,
   and providers whose own protocol is not ported: `IN_NODE` in
   `crates/gateway/src/executor.rs`;
+- Bedrock accounts that name an AWS profile, which Amazon's library for Node
+  reads, and Google service accounts whose key is not an RSA key of 2048 to 4096
+  bits in PKCS#8 with a usual exponent (`can_sign_in` in the same file);
 - combo members of such providers, one by one; whole combos when they are
   "smart", nested more than six deep, or have no member served here;
 - everything when no native SQLite driver works and Node falls back to `sql.js`,
@@ -98,7 +102,7 @@ Besides chat, these stay there as well: speech with `edge-tts`, `google-tts`
 (unofficial addresses, asked as a browser would) and `local-device`; speech with
 Polly and self-hosted servers, which Node only refuses; transcription through
 Codex and Gemini Live; images through Codex and Antigravity; search through
-Antigravity; embeddings through GitHub; videos through Vertex. Each file in
+Antigravity; embeddings through GitHub. Each file in
 `crates/gateway/src/kinds/` says so in its `is_in_node`.
 
 ### Providers that stay on Node
@@ -170,7 +174,7 @@ REC_OUT=/tmp/rec npx vitest run --config rust/parity/record.vitest.config.mjs   
 # 2. database: the same random operations on two copies
 ./parity/scenario.sh 800 1 2 3
 
-# 3. whole requests: about 4,200 against a made-up provider, first to Node, then to
+# 3. whole requests: about 5,300 against a made-up provider, first to Node, then to
 #    the gateway; compares answers, provider calls, accounts, usage, records, log
 ./parity/e2e.sh ../.next/standalone "" 24
 #    or some of them, with another program than the release build

@@ -10,6 +10,7 @@ use crate::node::Node;
 use crate::proxy::Proxies;
 use crate::reply::Reply;
 use crate::semaphore::Semaphore;
+use crate::vertex;
 use std::future::Future;
 use std::path::PathBuf;
 use std::pin::Pin;
@@ -31,6 +32,7 @@ pub struct App {
     pub gates: Arc<Semaphore>,
     pub rotations: Rotations,
     pub models: Models,
+    pub google: vertex::Known,
     pub node: Node,
 }
 impl App {
@@ -48,6 +50,7 @@ impl App {
             gates: Arc::default(),
             rotations: Rotations::default(),
             models: Models::default(),
+            google: vertex::Known::default(),
             node,
         }
     }

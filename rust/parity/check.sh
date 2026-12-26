@@ -6,7 +6,7 @@ set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd); rec=$1; filter=${2:-}; fuzz=${3:-2}
 work=$(mktemp -d); trap 'rm -rf "$work"' EXIT
 replay="$here/../target/release/replay"
-"$replay" --ids | grep -E -- "$filter" > "$work/ids"
+"$replay" --ids | grep -vx "src/JSON.parse" | grep -E -- "$filter" > "$work/ids" # that one is for json.mjs
 split -n l/4 "$work/ids" "$work/ids."
 for part in "$work"/ids.??; do
   [ -s "$part" ] || continue

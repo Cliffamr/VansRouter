@@ -20,9 +20,12 @@ function plain(value) {
     .replace("application/json, application/json", "application/json")
     .replace(/\b20\d\d-\d\d-\d\dT[\d:.]+Z/g, "<date>")
     .replace(/\[\d\d:\d\d:\d\d\]/g, "[<time>]")
+    // Made of the time alone: two in one millisecond are the same.
+    .replace(/\bchatcmpl-1[789]\d{11}\b/g, "chatcmpl-<ms>")
     .replace(/\b(chatcmpl|msg|resp|call|toolu|fc|rs|item|gen|req|cmpl|reasoning|ocgo|ses|auto)[-_](?!mock|abc123|grep1)[A-Za-z0-9_-]{5,}/g, (m, p) => mark(p)(m))
     .replace(/"id": "(<ms>|\d{13}|<date>)-[0-9a-z]{4,10}(-[^"]*)?"/g, '"id": "<id>$2"')
     .replace(/\b1[789]\d{11}\b/g, "<ms>").replace(/\b1[789]\d{8}\b/g, (m) => (m === "1760000000" ? m : "<s>"))
+    .replace(/"expiresIn": 359\d/g, '"expiresIn": 3599')
     .replace(/"(ttft|total|latencyMs|firstByteMs|duration\w*)": ?\d+/g, '"$1": 0')
     .replace(/((?:response_time|upstream_latency)_ms\\":)\d+/g, "$1<n>")
     .replace(/\b\d+(\.\d+)?m?s\b/g, "<n>s").replace(/\bms=\d+/g, "ms=<n>")
@@ -43,11 +46,12 @@ function unclocked(answer) {
 // Lines that differ on purpose: the gateway does not wait three seconds for a
 // token refresh that cannot work, and it ends the pending counter of a stream
 // that closed before its start, which Node leaves to a timer. The identity
-// headers of Claude Code matter to Node only.
+// headers of Claude Code matter to Node only. Node calls it an error of Bedrock
+// when the client leaves.
 // Next says so when it cannot pass on an answer that was cut. A circuit breaker
 // opens after five failures in 30 s; if after fewer, it still counts those of the
 // cases before, and how many fall into that time depends on the speed.
-const KNOWN = /\[TOKEN_REFRESH\]|\[PENDING\] END \(ERROR\)|\[ClaudeHeaders\]|failed to pipe response|circuit breaker opened after [1-4] failures/;
+const KNOWN = /\[TOKEN_REFRESH\](?!.*(Vertex|[Gg]oogle|localDb))|\[PENDING\] END \(ERROR\)|\[ClaudeHeaders\]|Bedrock stream read failed: This operation was aborted|failed to pipe response|circuit breaker opened after [1-4] failures/;
 const line = (l) => l.replace(/( ct=\S+.* cl=)(\d+|\?)$/, "$1<n>").replace(/(SSE→JSON failed: TypeError: terminated).*/, "$1").replace(/\[(\[ProviderFailure\] .*)\] undefined$/, "$1").replace(/(Failed to parse JSON from \S+:) (?!terminated|Unexpected end of JSON input).*/, "$1 <why>");
 /** Requests that run side by side finish in any order. */
 const ordered = (list) => {

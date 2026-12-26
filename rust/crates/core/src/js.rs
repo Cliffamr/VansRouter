@@ -922,6 +922,9 @@ pub fn b64url_decode(s: &str) -> Option<Vec<u8>> {
     base64::engine::general_purpose::URL_SAFE_NO_PAD.decode(s).ok()
 }
 
+pub fn hex_encode(data: impl AsRef<[u8]>) -> String {
+    hex::encode(data)
+}
 /// Bytes written as pairs of hexadecimal digits.
 pub fn hex_decode(s: &str) -> Option<Vec<u8>> {
     hex::decode(s).ok()

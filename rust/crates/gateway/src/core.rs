@@ -10,7 +10,7 @@ use crate::pump::{self, Pump};
 use crate::reply::{forwarded, Body, Reply};
 use crate::state::{blocking, short, App, Client};
 use crate::trace::{Detail, Trace};
-use crate::{auth, log, media};
+use crate::{auth, log, media, vertex};
 use std::sync::Arc;
 use std::time::Duration;
 use tokio_util::sync::CancellationToken;
@@ -475,6 +475,28 @@ async fn streamed(a: &Ask<'_>, p: Prepared, trace: Trace, mut up: Upstream) -> O
     Ok(Reply::events(Body::Stream(pump.start()), &extra))
 }
 
+/// The other attempt after a 401 or 403, for accounts whose token can be had
+/// again: the service accounts of Google. `None` when it does not help.
+async fn once_more(a: &Ask<'_>, request: &Request<'_>) -> Option<Upstream> {
+    let who = a.provider.to_uppercase();
+    let file = if vertex::serves(a.provider) { vertex::service_account(&a.credentials) } else { Value::Null };
+    let token = if file.t() { vertex::token(a.app, &file).await } else { None };
+    let Some(token) = token else {
+        log::warn("TOKEN", format!("{who} | refresh failed"));
+        return None;
+    };
+    log::info("TOKEN", format!("{who} | refreshed"));
+    vertex::keep(a.app, &a.credentials, token);
+    let answer = match executor::ready(a.app, request, a.cancel).await {
+        Ok(ready) => executor::execute(a.app, request, &ready, a.cancel).await,
+        Err(e) => Err(e),
+    };
+    if answer.is_err() {
+        log::warn("TOKEN", format!("{who} | retry after refresh failed"));
+    }
+    answer.ok().filter(Upstream::ok)
+}
+
 /// `handleChatCore({ … })`
 pub async fn run(mut a: Ask<'_>) -> Outcome {
     let started = js::now_ms();
@@ -503,12 +525,12 @@ pub async fn run(mut a: Ask<'_>) -> Outcome {
     let ask = |stream: bool| Request { provider, model, body: &translated, stream, credentials: &a.credentials, route: &route, accounts: a.accounts };
 
     let (request, mut trace) = (ask(p.upstream_stream), trace);
-    let answer = match executor::ready(&request) {
+    let answer = match executor::ready(a.app, &request, a.cancel).await {
         Ok(ready) => {
             trace.body = client_body.as_ref().unwrap_or(&ready.seen).clone();
-            executor::execute(&a.app.http, &request, &ready, a.cancel).await.map(|up| (up, ready))
+            executor::execute(a.app, &request, &ready, a.cancel).await.map(|up| (up, ready))
         }
-        Err(e) => Err(e.into()),
+        Err(e) => Err(e),
     };
     let (mut response, ready) = match answer {
         Ok(answer) => answer,
@@ -533,16 +555,18 @@ pub async fn run(mut a: Ask<'_>) -> Outcome {
     if !response.ok() {
         let text = read(&mut response, a.cancel).await?.unwrap_or_default();
         let message = if text.is_empty() { format!("HTTP {status}") } else { text };
-        if matches!(status, 401 | 403) && !tables::provider(provider).g("noAuth").t() {
-            log::warn("TOKEN", format!("{} | refresh failed", provider.to_uppercase()));
-        }
-        trace.end(true);
-        trace_of(&ready.seen, &ready.body, p.upstream_stream).failed(status, &message);
-        let shown = error::format_provider_error(status, &message, None);
-        log::red(&format!("[ERROR] {shown}"));
-        let policy = fallback::check(status as f64, &message.as_str().into(), 0.0, "").content_filter == Some(true);
-        log::gateway_error(error::log_class(status, &message, policy), provider, model, &message, status, &connection);
-        return Err(fail(status, shown, &forwarded(&response.headers)));
+        let refused = matches!(status, 401 | 403) && !tables::provider(provider).g("noAuth").t();
+        let again = if refused { once_more(&a, &request).await } else { None };
+        let Some(again) = again else {
+            trace.end(true);
+            trace_of(&ready.seen, &ready.body, p.upstream_stream).failed(status, &message);
+            let shown = error::format_provider_error(status, &message, None);
+            log::red(&format!("[ERROR] {shown}"));
+            let policy = fallback::check(status as f64, &message.as_str().into(), 0.0, "").content_filter == Some(true);
+            log::gateway_error(error::log_class(status, &message, policy), provider, model, &message, status, &connection);
+            return Err(fail(status, shown, &forwarded(&response.headers)));
+        };
+        response = again;
     }
 
     if p.coerced && p.client_streams {
@@ -590,9 +614,9 @@ pub async fn run(mut a: Ask<'_>) -> Outcome {
                 () = tokio::time::sleep(Duration::from_secs(2)) => {}
             }
             let request = Request { accounts: 0, ..ask(false) };
-            let again = match executor::ready(&request) {
-                Ok(ready) => executor::execute(&a.app.http, &request, &ready, a.cancel).await,
-                Err(e) => Err(e.into()),
+            let again = match executor::ready(a.app, &request, a.cancel).await {
+                Ok(ready) => executor::execute(a.app, &request, &ready, a.cancel).await,
+                Err(e) => Err(e),
             };
             match again {
                 Ok(mut again) if again.ok() => result = whole(&a, &p, &trace, &mut again).await,

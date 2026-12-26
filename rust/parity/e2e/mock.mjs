@@ -8,6 +8,7 @@ import net from "node:net";
 import path from "node:path";
 import tls from "node:tls";
 import zlib from "node:zlib";
+import * as cloud from "./cloud.mjs";
 import { media } from "./media.mjs";
 
 const TEXT = ["Halo", " dunia", " — ini ", "jawaban ", "tiruan ✓", "."];
@@ -208,20 +209,24 @@ export async function startMock({ hosts = [], dir }) {
     try { body = JSON.parse(raw); } catch { body = raw || null; }
     const url = new URL(req.url, "http://x");
     const h = req.headers;
-    const key = (h.authorization || "").replace(/^\S+ /, "") || ["x-api-key", "x-goog-api-key", "api-key", "x-key", "xi-api-key", "x-subscription-token"].map((n) => h[n]).find(Boolean) || url.searchParams.get("key") || url.searchParams.get("api_key") || "";
     const host = secure ? h.host : "mock";
     const call = { method: req.method, host, url: req.url, headers: { ...h }, body };
+    const signed = cloud.amazon({ ...call, raw });
+    const key = signed?.key || (h.authorization || "").replace(/^\S+ /, "") || ["x-api-key", "x-goog-api-key", "api-key", "x-key", "xi-api-key", "x-subscription-token"].map((n) => h[n]).find(Boolean) || url.searchParams.get("key") || url.searchParams.get("api_key") || "";
+    const token = cloud.google({ ...call, raw, body: call });
+    if (token) call.body = call.form;
     calls.push(call);
     open += 1;
     res.on("close", () => { open -= 1; });
     res.on("close", () => { if (!res.writableFinished) call.left = true; });
+    if (token) return token.gone ? req.socket.destroy() : send(res, token.status, token.json);
     const path = url.pathname;
     let [script] = key.slice(3).split("-");
     // How often the same thing was asked for before, for providers that are asked again and again.
     const same = `${req.method} ${key} ${req.url}`;
     const before = counts.get(same) || 0;
     counts.set(same, before + 1);
-    const special = media({ method: req.method, host, path, query: url.searchParams, headers: h, body, raw, script, n: before, port: server.address().port });
+    const special = cloud.vertex({ host, path, script }) || cloud.veo({ path, body, script }) || media({ method: req.method, host, path, query: url.searchParams, headers: h, body, raw, script, n: before, port: server.address().port });
     if (!special && (req.method === "GET" || !/^sk-/.test(key))) {
       const models = /\/models$/.test(path) && host === "mock";
       return send(res, models ? 200 : 404, models ? { data: [{ id: "listed-1" }, { id: "listed-2" }] } : { error: "not found" });
@@ -231,10 +236,10 @@ export async function startMock({ hosts = [], dir }) {
     counts.set(key, n + 1);
     const turns = { flaky: ["e500", "ok"], flaky2: ["e503", "e503", "ok"], ratelimited: ["e429", "ok"], early: ["cut0", "ok"], early2: ["cut0", "cut0", "ok"], expired: ["e401", "ok"], emptythenok: ["empty", "ok"] }[script];
     if (turns) script = turns[Math.min(n, turns.length - 1)];
-    const name = formatOf(path);
+    const name = signed?.format || formatOf(path);
     const format = FORMATS[name];
-    const model = body?.model || decodeURIComponent(path.split("/").pop().split(":")[0]);
-    const streamed = name === "gemini" ? /streamGenerate/i.test(path) : name === "ollama" ? body?.stream !== false : body?.stream === true;
+    const model = signed?.model || body?.model || decodeURIComponent(path.split("/").pop().split(":")[0]);
+    const streamed = signed ? signed.streamed : name === "gemini" ? /streamGenerate/i.test(path) : name === "ollama" ? body?.stream !== false : body?.stream === true;
     const head = { "x-request-id": "req-mock", "x-ratelimit-remaining-requests": "41" };
 
     if (FAILS[script]) {
@@ -245,13 +250,15 @@ export async function startMock({ hosts = [], dir }) {
     if (script === "plain") return send(res, 500, "upstream exploded", { "content-type": "text/plain" });
     if (script === "nobody") return send(res, 503, "", {});
     if (script === "reset0") return req.socket.destroy();
+    if (script === "moved" && !url.searchParams.has("moved")) return send(res, 307, "", { location: `${req.url}${url.search ? "&" : "?"}moved=1` });
     if (script === "slowhead") await wait(300);
     if (script === "silent") await wait(20_000);
     if (script === "badjson") return send(res, 200, '{"id":"x","choices":[{"mess', { "content-type": "application/json" });
     if (script === "sseerr" || script === "sseerrlate") {
       const all = format.stream(SAYS.ok, model);
       const e = name === "claude" ? named(format.error(FAILS.e503)) : name === "ollama" ? JSON.stringify(format.error(FAILS.e503)) + "\n" : name === "responses" ? named({ type: "error", ...format.error(FAILS.e503).error }) : data(format.error(FAILS.e503));
-      return stream(res, name, script === "sseerr" ? [e] : [...all.slice(0, 5), e], head);
+      const parts = script === "sseerr" ? [e] : [...all.slice(0, 5), e];
+      return stream(res, signed ? "frames" : name, signed ? cloud.frames(parts) : parts, head);
     }
     if (special?.events) return stream(res, name, special.events, { ...head, "content-type": special.type || "text/event-stream" });
     if (special?.bytes && script === "reset") {
@@ -281,13 +288,15 @@ export async function startMock({ hosts = [], dir }) {
     if (script === "crlf") parts = parts.map((p) => p.replaceAll("\n", "\r\n"));
     if (script === "cut") parts = parts.slice(0, 5);
     if (script === "nodone") parts = parts.filter((p) => !p.includes("[DONE]"));
+    if (signed) parts = cloud.frames(parts, script);
     if (script === "bytes") {
-      const all = Buffer.from(parts.join(""));
+      const all = Buffer.concat(parts.map((p) => Buffer.from(p)));
       parts = Array.from({ length: Math.ceil(all.length / 7) }, (_, i) => all.subarray(i * 7, i * 7 + 7));
     }
-    if (script === "hang") return stream(res, name, parts.slice(0, 5), head, { hang: true });
-    if (script === "reset" || script === "sseforjsonreset") return stream(res, name, parts.slice(0, 5), head, { reset: req.socket });
-    return stream(res, name, parts, head, { pause: script === "slow" ? 25 : 0 });
+    const kind = signed ? "frames" : name;
+    if (script === "hang") return stream(res, kind, parts.slice(0, 5), head, { hang: true });
+    if (script === "reset" || script === "sseforjsonreset") return stream(res, kind, parts.slice(0, 5), head, { reset: req.socket });
+    return stream(res, kind, parts, head, { pause: script === "slow" ? 25 : 0 });
   }
   function send(res, status, body, headers = { "content-type": "application/json" }) {
     const out = Buffer.isBuffer(body) ? body : Buffer.from(typeof body === "string" ? body : JSON.stringify(body));
@@ -295,7 +304,7 @@ export async function startMock({ hosts = [], dir }) {
     res.end(out);
   }
   async function stream(res, format, parts, head, { pause = 0, hang, reset } = {}) {
-    res.writeHead(200, { "content-type": format === "ollama" ? "application/x-ndjson" : "text/event-stream", "cache-control": "no-cache", ...head });
+    res.writeHead(200, { "content-type": { ollama: "application/x-ndjson", frames: "application/vnd.amazon.eventstream" }[format] || "text/event-stream", "cache-control": "no-cache", ...head });
     res.flushHeaders();
     for (const p of parts) {
       if (res.destroyed) return;

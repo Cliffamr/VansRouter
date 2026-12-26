@@ -8,6 +8,7 @@ use bytes::Bytes;
 use std::error::Error as _;
 use std::sync::{LazyLock, Mutex, PoisonError, RwLock};
 use std::time::Duration;
+use reqwest::header::{HeaderMap, HeaderName};
 use vr_core::js::{self, J, Value};
 
 const MAX_CLIENTS: usize = 20;
@@ -111,6 +112,22 @@ pub fn describe(e: &reqwest::Error, url: &str) -> Failed {
     Failed { message: "fetch failed".into(), cause: (!cause.is_empty()).then_some(cause) }
 }
 
+/// What `new Headers(…)` makes of texts: no white space around them, a byte for
+/// each character.
+fn header_map(headers: &[(String, String)]) -> Result<HeaderMap, Failed> {
+    let mut out = HeaderMap::new();
+    for (k, v) in headers {
+        if let Some((i, unit)) = v.encode_utf16().enumerate().find(|(_, unit)| *unit > 255) {
+            return Err(Failed::new(format!("Cannot convert argument to a ByteString because the character at index {i} has a value of {unit} which is greater than 255.")));
+        }
+        let v = v.trim_matches(['\t', '\n', '\r', ' ']);
+        let name = HeaderName::try_from(k).map_err(|_| Failed::new(format!("Headers.append: \"{k}\" is an invalid header name.")))?;
+        let value = crate::node::header_value(v).map_err(|_| Failed::new(format!("Headers.append: \"{v}\" is an invalid header value.")))?;
+        out.append(name, value);
+    }
+    Ok(out)
+}
+
 fn host_of(url: &str) -> Option<String> {
     url::Url::parse(url).ok()?.host_str().map(str::to_lowercase)
 }
@@ -182,6 +199,7 @@ struct Kind {
     proxy: Option<String>,
     insecure: bool,
     fresh: bool,
+    redirects: bool,
 }
 pub struct Http {
     clients: Mutex<Vec<(Kind, reqwest::Client)>>,
@@ -215,9 +233,14 @@ impl Http {
             .pool_idle_timeout(self.keep_alive)
             .connect_timeout(CONNECT)
             .tcp_nodelay(true)
+            // Addresses can have a key in them, which is nobody else's business.
+            .referer(false)
             .danger_accept_invalid_certs(kind.insecure);
         if kind.fresh {
             b = b.pool_max_idle_per_host(0);
+        }
+        if !kind.redirects {
+            b = b.redirect(reqwest::redirect::Policy::none());
         }
         for c in &self.extra_roots {
             b = b.add_root_certificate(c.clone());
@@ -239,16 +262,17 @@ impl Http {
             Ok(u) if !matches!(u.scheme(), "http" | "https") => return Err(Failed { message: "fetch failed".into(), cause: Some("unknown scheme".into()) }),
             Ok(_) => {}
         }
+        let headers = header_map(headers)?;
         let once = async |insecure: bool| {
-            let client = self.client(Kind { proxy: proxy.map(str::to_owned), insecure, fresh })?;
-            let mut r = client.request(call.method.clone(), url);
-            for (k, v) in headers {
-                r = r.header(k.as_str(), v.as_str());
-            }
+            let client = self.client(Kind { proxy: proxy.map(str::to_owned), insecure, fresh, redirects: call.redirects })?;
+            let mut r = client.request(call.method.clone(), url).headers(headers.clone());
             if let Some(body) = &call.body {
                 r = r.body(body.clone());
             }
-            r.send().await.map_err(|e| describe(&e, url))
+            match r.send().await {
+                Ok(r) if !call.redirects && matches!(r.status().as_u16(), 301..=303 | 307 | 308) => Err(Failed { message: "fetch failed".into(), cause: Some("unexpected redirect".into()) }),
+                answer => answer.map_err(|e| describe(&e, url)),
+            }
         };
         match once(false).await {
             Err(e) if !self.strict_tls && e.is_certificate() => {
@@ -317,14 +341,11 @@ impl Http {
             None => b.resolve(p.url.host_str().unwrap_or_default(), p.address),
         };
         let client = b.build().map_err(|e| Failed::new(e.to_string()))?;
-        let mut r = match p.body {
+        let r = match p.body {
             Some(body) => client.post(p.url.clone()).body(body),
             None => client.get(p.url.clone()),
         };
-        for (k, v) in &p.headers {
-            r = r.header(k.as_str(), v.as_str());
-        }
-        r.send().await.map_err(|e| describe(&e, p.url.as_str()))
+        r.headers(header_map(&p.headers)?).send().await.map_err(|e| describe(&e, p.url.as_str()))
     }
 }
 
@@ -336,13 +357,15 @@ pub struct Call<'a> {
     pub route: &'a Route,
     /// Do not reuse an idle connection.
     pub fresh: bool,
+    /// Whether to go where the answer points; if not, such an answer is a failure.
+    pub redirects: bool,
 }
 impl<'a> Call<'a> {
     pub fn post(url: &'a str, headers: Headers, body: impl Into<Bytes>, route: &'a Route) -> Self {
-        Call { method: reqwest::Method::POST, url, headers, body: Some(body.into()), route, fresh: false }
+        Call { method: reqwest::Method::POST, url, headers, body: Some(body.into()), route, fresh: false, redirects: true }
     }
     pub fn get(url: &'a str, headers: Headers, route: &'a Route) -> Self {
-        Call { method: reqwest::Method::GET, url, headers, body: None, route, fresh: false }
+        Call { method: reqwest::Method::GET, url, headers, body: None, route, fresh: false, redirects: true }
     }
 }
 
