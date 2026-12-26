@@ -18,7 +18,7 @@ pub async fn handle(mut job: Job, body: Value) -> Reply {
     over_models(job, Kind::Speech, body, &asked).await
 }
 fn format_of(job: &Job, body: &Value) -> String {
-    let asked = query(&job.client, "response_format");
+    let asked = job.client.query("response_format");
     if asked.is_empty() { body.g("response_format").nes().unwrap_or("mp3").to_owned() } else { asked }
 }
 

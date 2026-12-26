@@ -2,6 +2,7 @@
 // answers, provider calls, database rows and log lines.
 //   node run.mjs --node <.next/standalone> --gateway <vansrouter> --work <dir>
 //                [--only <regex>] [--part i/n] [--show n]
+// KEEP=1 writes equal results to sides.json too.
 import fs from "node:fs";
 import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
@@ -137,6 +138,6 @@ for (const [k, list] of bad) {
 const slow = chosen.map((c) => [c.name, sides.node.get(c.name).ms, sides.rust.get(c.name).ms]).filter(([, a, b]) => a > 500 || b > 500);
 if (slow.length) console.log(`\nslow: ${slow.map(([n, a, b]) => `${n} ${a}/${b} ms`).join(", ")}`);
 fs.writeFileSync(path.join(work, "different.json"), JSON.stringify(Object.fromEntries([...bad].map(([k, l]) => [k, l.map(([n]) => n)])), null, 1));
-fs.writeFileSync(path.join(work, "sides.json"), JSON.stringify(Object.fromEntries(Object.entries(sides).map(([k, m]) => [k, Object.fromEntries([...m].filter(([n]) => names.has(n)))]))));
+fs.writeFileSync(path.join(work, "sides.json"), JSON.stringify(Object.fromEntries(Object.entries(sides).map(([k, m]) => [k, Object.fromEntries([...m].filter(([n]) => names.has(n) || process.env.KEEP))]))));
 mock.close();
 process.exit(names.size ? 1 : 0);

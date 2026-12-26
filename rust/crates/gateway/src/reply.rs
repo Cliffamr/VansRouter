@@ -1,9 +1,10 @@
 //! Answers on their way to the client (`open-sse/utils/error.js`).
 
+use crate::executor::decode;
 use crate::http::{self, Failed, Headers};
 use crate::log;
 use bytes::Bytes;
-use futures_util::{Stream, StreamExt};
+use futures_util::{stream, Stream, StreamExt};
 use std::pin::Pin;
 use vr_core::js::{self, J, Value};
 use vr_core::obj;
@@ -14,6 +15,40 @@ pub type Chunks = Pin<Box<dyn Stream<Item = Result<Bytes, Failed>> + Send>>;
 pub enum Body {
     Full(Bytes),
     Stream(Chunks),
+}
+impl Body {
+    /// Another text in place of each line. `f` gets whole lines as they come, and
+    /// at last (`true`) what follows the end of the last one.
+    pub fn by_lines(self, f: impl FnMut(&str, bool) -> Result<String, Failed> + Send + 'static) -> Body {
+        let source: Chunks = match self {
+            Body::Full(all) => Box::pin(stream::once(async { Ok(all) })),
+            Body::Stream(s) => s,
+        };
+        Body::Stream(Box::pin(stream::unfold(Some((source, Vec::new(), f)), |state| async {
+            let (mut source, mut unread, mut f) = state?;
+            loop {
+                let chunk = source.next().await;
+                let last = chunk.is_none();
+                let text = match chunk {
+                    None => f(&decode(&unread), true),
+                    Some(Err(e)) => Err(e),
+                    Some(Ok(chunk)) => {
+                        unread.extend_from_slice(&chunk);
+                        let Some(end) = unread.iter().rposition(|b| *b == b'\n') else { continue };
+                        let rest = unread.split_off(end + 1);
+                        let lines = std::mem::replace(&mut unread, rest);
+                        f(&decode(&lines[..end]), false)
+                    }
+                };
+                match text {
+                    Ok(text) if text.is_empty() && last => return None,
+                    Ok(text) if text.is_empty() => {}
+                    Ok(text) => return Some((Ok(js::to_utf8(&text).into_owned().into()), (!last).then_some((source, unread, f)))),
+                    Err(e) => return Some((Err(e), None)),
+                }
+            }
+        })))
+    }
 }
 pub struct Reply {
     pub status: u16,
@@ -45,7 +80,10 @@ impl Reply {
     }
     /// JSON without the header for other websites.
     pub fn plain(status: u16, body: &Value) -> Self {
-        Self::full(status, vec![json_type()], js::to_utf8(&js::stringify(body)).into_owned())
+        Self::plain_text(status, &js::stringify(body))
+    }
+    pub fn plain_text(status: u16, json: &str) -> Self {
+        Self::full(status, vec![json_type()], js::to_utf8(json).into_owned())
     }
     /// `errorResponse(status, message, extraHeaders)`
     pub fn error(status: u16, message: &str, extra: &Headers) -> Self {

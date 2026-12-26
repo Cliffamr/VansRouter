@@ -5,6 +5,7 @@ use crate::executor::Upstream;
 use crate::http::{self, Call, Failed, Headers, Route, SILENCE};
 use crate::state::App;
 use bytes::Bytes;
+use std::future::Future;
 use std::time::Duration;
 use tokio::time::Instant;
 use vr_core::js::{self, J, Value};
@@ -79,6 +80,27 @@ pub async fn upstream_error(up: &mut Upstream) -> String {
         None => format!("Upstream error: {}", up.status),
     }
 }
-pub fn network_error(e: &Failed) -> Fault {
+pub(super) fn network_error(e: &Failed) -> Fault {
     fault(502, format_provider_error(502, &e.message, e.cause.as_deref()))
+}
+/// `fetch(url, { signal })` with a time limit until the headers of the answer;
+/// a failure comes with its status.
+pub async fn within(limit: Duration, call: impl Future<Output = Result<Upstream, Failed>>) -> Result<Upstream, (u16, Failed)> {
+    match tokio::time::timeout(limit, call).await {
+        Ok(answer) => answer.map_err(|e| (502, e)),
+        Err(_) => Err((504, Failed::new("This operation was aborted"))),
+    }
+}
+/// `sanitizeHeaders(headers)`: without letters a header cannot hold.
+pub fn latin(headers: Headers) -> Headers {
+    let clean = |v: String| js::trim(&v.replace(|c: char| c > '\u{ff}', "")).to_owned();
+    headers.into_iter().map(|(k, v)| (k, clean(v))).collect()
+}
+/// `value.length`, which only texts and lists have.
+pub fn length(v: &Value) -> Option<Value> {
+    match v {
+        Value::String(s) => Some(js::len(s).into()),
+        Value::Array(a) => Some(a.len().into()),
+        _ => None,
+    }
 }

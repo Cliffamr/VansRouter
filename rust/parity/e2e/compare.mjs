@@ -4,7 +4,7 @@
 import fs from "node:fs";
 import path from "node:path";
 
-const SAME_HEADERS = ["content-type", "cache-control", "access-control-allow-origin", "access-control-allow-methods", "access-control-allow-headers", "retry-after", "x-accel-buffering", "x-vansroute-selected-connection-id", "x-request-id", "x-ratelimit-remaining-requests", "location", "content-disposition"];
+const SAME_HEADERS = ["content-type", "cache-control", "access-control-allow-origin", "access-control-allow-methods", "access-control-allow-headers", "retry-after", "x-accel-buffering", "x-vansroute-selected-connection-id", "x-request-id", "x-ratelimit-remaining-requests", "location", "content-disposition", "x-9router-connection-id"];
 // Set by the HTTP library, or different on purpose.
 const CALL_NOISE = ["host", "connection", "user-agent", "content-length", "accept-encoding", "accept-language", "sec-fetch-mode", "transfer-encoding", "cache-control", "pragma", "x-platform-version"];
 /** Replaces what is random or depends on the clock, keeping which is which. */
@@ -23,7 +23,8 @@ function plain(value) {
     .replace(/"id": "(<ms>|\d{13}|<date>)-[0-9a-z]{4,10}(-[^"]*)?"/g, '"id": "<id>$2"')
     .replace(/\b1[789]\d{11}\b/g, "<ms>").replace(/\b1[789]\d{8}\b/g, (m) => (m === "1760000000" ? m : "<s>"))
     .replace(/"(ttft|total|latencyMs|firstByteMs|duration\w*)": ?\d+/g, '"$1": 0')
-    .replace(/\b\d+(\.\d+)?m?s\b/g, "<n>s")
+    .replace(/((?:response_time|upstream_latency)_ms\\":)\d+/g, "$1<n>")
+    .replace(/\b\d+(\.\d+)?m?s\b/g, "<n>s").replace(/\bms=\d+/g, "ms=<n>")
     .replace(/127\.0\.0\.1:\d+/g, "127.0.0.1:<port>")
     .replace(/-{4}formdata-[\w-]+/g, "<boundary>");
 }
@@ -31,18 +32,28 @@ function plain(value) {
 // token refresh that cannot work, and it ends the pending counter of a stream
 // that closed before its start, which Node leaves to a timer. The identity
 // headers of Claude Code matter to Node only.
-const KNOWN = /\[TOKEN_REFRESH\]|\[PENDING\] END \(ERROR\)|\[ClaudeHeaders\]/;
-const line = (l) => l.replace(/(SSE→JSON failed: TypeError: terminated).*/, "$1").replace(/\[(\[ProviderFailure\] .*)\] undefined$/, "$1").replace(/(Failed to parse JSON from \S+:) (?!terminated|Unexpected end of JSON input).*/, "$1 <why>");
+// Next says so when it cannot pass on an answer that was cut.
+const KNOWN = /\[TOKEN_REFRESH\]|\[PENDING\] END \(ERROR\)|\[ClaudeHeaders\]|failed to pipe response/;
+const line = (l) => l.replace(/( ct=\S+.* cl=)(\d+|\?)$/, "$1<n>").replace(/(SSE→JSON failed: TypeError: terminated).*/, "$1").replace(/\[(\[ProviderFailure\] .*)\] undefined$/, "$1").replace(/(Failed to parse JSON from \S+:) (?!terminated|Unexpected end of JSON input).*/, "$1 <why>");
 /** Requests that run side by side finish in any order. */
 const ordered = (list) => {
   const key = (x) => JSON.stringify(x).replace(/\d{4}-\d\d-\d\dT[\d:.]+Z|\[\d\d:\d\d:\d\d\]|\b1[789]\d{8,11}\b|\d+ms|"(id|ttft|total)":("[^"]*"|\d+)/g, "");
   return list.map((x) => [key(x), x]).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)).map(([, x]) => x);
 };
-/** An event stream that answers a JSON request and is cut crashes Node's route: an
- *  empty 500, or "Invalid JSON body" for Responses clients. The gateway answers
- *  502 and tries the next account. */
-const CRASH = /\/sseforjsonreset\/json$/;
-const reported = (r) => r.answers.every((a) => a.status === 502 && a.body.includes("Invalid SSE response for non-streaming request"));
+/** Where the gateway does better on purpose: for which cases, what its result
+ *  must be like there, and what has to be the same all the same. */
+const BETTER = [
+  // An event stream that answers a JSON request and is cut crashes Node's route:
+  // an empty 500, or "Invalid JSON body" for Responses clients. The gateway
+  // answers 502 and tries the next account.
+  [/\/sseforjsonreset\/json$/, (r) => r.answers.every((a) => a.status === 502 && a.body.includes("Invalid SSE response for non-streaming request")), ["calls", "usage"]],
+  // So does a page that is cut.
+  [/^fetch\/answer\/jina-reader\/reset$/, (r) => r.answers.every((a) => a.status === 502 && a.body.includes("terminated")), ["usage"]],
+  // Node's `guardedFetch` never ends when an answer has more than 64 KB, and it
+  // follows a redirect into the user's own network.
+  [/^search\/own-address\/huge$/, (r) => r.answers[0].status === 200 && r.answers[0].body.includes("Punya sendiri 1"), ["calls", "usage"]],
+  [/^search\/own-address\/moved-inside$/, (r) => r.answers[0].status === 502 && r.answers[0].body.includes("Blocked URL: private IP") && r.calls.length === 1, ["usage"]],
+];
 /** Node sends the text "[object FormData]" to Cloudflare in place of the form:
  *  the `FormData` of Next is unknown to its `fetch`. */
 const FORMLESS = (c) => c.body === "[object FormData]";
@@ -52,7 +63,7 @@ const PARALLEL = /^(combo\/(fusion|timeout)|key\/|models\/)|\/keys$/;
 function view(r, name) {
   if (PARALLEL.test(name)) r = { ...r, calls: ordered(r.calls), usage: ordered(r.usage), details: ordered(r.details), log: ordered(r.log) };
   // Whether a stream ends before or after the combo says it began is chance.
-  if (name.startsWith("combo/")) r = { ...r, log: [...r.log.filter((l) => !/\[COMBO\] Model \S+ succeeded/.test(l.line)), ...r.log.filter((l) => /\[COMBO\] Model \S+ succeeded/.test(l.line))] };
+  if (/^(combo\/|gemini\/names)/.test(name)) r = { ...r, log: [...r.log.filter((l) => !/\[COMBO\] Model \S+ succeeded/.test(l.line)), ...r.log.filter((l) => /\[COMBO\] Model \S+ succeeded/.test(l.line))] };
   // The two streams reach us in no fixed order; what Node prints of an error
   // object over several lines is left out.
   const log = (from) => r.log.filter((l) => l.from === from && !KNOWN.test(l.line)).map((l) => line(l.line)).filter((l) => !/^(\s|\})/.test(l))
@@ -74,7 +85,7 @@ function view(r, name) {
 export function differences(name, node, rust) {
   if (node.calls.some(FORMLESS)) rust = { ...rust, calls: rust.calls.map((c, i) => (node.calls[i] && FORMLESS(node.calls[i]) && /^multipart/.test(c.headers["content-type"]) ? { ...c, body: node.calls[i].body, headers: { ...c.headers, "content-type": node.calls[i].headers["content-type"] } } : c)) };
   const [a, b] = [view(node, name), view(rust, name)];
-  const kinds = CRASH.test(name) && reported(rust) ? ["calls", "usage"] : Object.keys(a);
+  const kinds = BETTER.find(([cases, good]) => cases.test(name) && good(rust))?.[2] || Object.keys(a);
   return kinds.map((k) => [k, plain(a[k]), plain(b[k])]).filter(([, x, y]) => x !== y);
 }
 export function firstDifference(a, b) {

@@ -6,11 +6,7 @@ use super::*;
 
 pub async fn handle(mut job: Job, kind: Kind, body: Value) -> Reply {
     let asked = body.g("model");
-    log::request(&format!("POST {} | {}", job.client.path, js::opt_to_string(body.opt("model"))));
-    log::debug("AUTH", || match auth::api_key(&job.client.headers) {
-        "" => "No API key provided (local mode)".into(),
-        key => format!("API Key: {}", log::mask_key(key)),
-    });
+    announce(&job, &js::opt_to_string(body.opt("model")));
     if let Err(refusal) = admit(&mut job, kind, asked) {
         return refusal;
     }
@@ -167,7 +163,7 @@ async fn finish(o: &Order<'_>, answer: Result<Upstream, Failed>) -> Result<Value
     let (tag, provider) = (o.kind.tag(), o.provider);
     let mut up = answer.map_err(|e| {
         let f = network_error(&e);
-        log::debug(tag, || format!("Fetch error: {}", f.message));
+        log::debug(tag, || format!("Fetch error: {}", f.message.s()));
         f
     })?;
     if !up.ok() {

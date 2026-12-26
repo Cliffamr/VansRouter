@@ -289,7 +289,7 @@ add("refused/body", () => [
   { method: "POST", path: "/v1/chat/completions", body: { model: "a/b", messages: [], x: "y".repeat(9 * 1024 * 1024) } }, { method: "POST", path: "/v1/responses", body: { model: "a/b", x: "y".repeat(9 * 1024 * 1024) } },
 ]);
 add("refused/names", () => ["nowhere/m", "openai/gpt-5", "gpt-5", "claude-sonnet-4-5", "just-a-name", "/x", "x/", "combo/none"].map((m) => ask("openai", m)));
-add("refused/methods", () => [get("/v1/chat/completions"), { method: "OPTIONS", path: "/v1/chat/completions" }, { method: "OPTIONS", path: "/v1/models" }, { method: "HEAD", path: "/v1/models" }, { method: "DELETE", path: "/v1/messages" }, get("/v1"), get("/v1/nothing")]);
+add("refused/methods", () => [get("/v1/chat/completions"), { method: "OPTIONS", path: "/v1/chat/completions" }, { method: "OPTIONS", path: "/v1/models" }, { method: "HEAD", path: "/v1/models" }, { method: "DELETE", path: "/v1/messages" }, get("/v1/nothing")]);
 add("bypass/claude-cli", (rows) => {
   const { prefix } = compatible(rows, "claude", ["ok"]);
   const cli = { "user-agent": "claude-cli/2.0.0 (external, cli)" };
@@ -475,7 +475,8 @@ for (const id of [...LISTENERS, "deepseek", "xiaomi-tokenplan"]) {
   add(`transcription/provider/${id}`, (rows) => { const m = ears(rows, id, ["ok"]); return [hear(m), hear(m, ALL_FIELDS), hear(m, { response_format: "text", language: "", diarize: "true" }, {}, { name: "Lagu \"baru\".MP3" }), hear(m, { response_format: "SRT" }, {}, { name: "", type: "video/mp4" })]; });
 }
 for (const id of ["openai", "deepgram", "assemblyai", "gemini", "elevenlabs", "huggingface"]) {
-  for (const script of [...BROKEN, "odd", ...(id === "assemblyai" ? ["pollfail", "failed", "failed2", "none", "twice"] : [])]) add(`transcription/answer/${id}/${script}`, (rows) => { const m = ears(rows, id, [script]); return [hear(m), ...(id === "elevenlabs" ? ["srt", "vtt", "verbose_json"].map((f) => hear(m, { response_format: f })) : [])]; });
+  // AssemblyAI is asked again for two minutes when it gives no id.
+  for (const script of [...BROKEN, ...(id === "assemblyai" && process.env.FULL !== "1" ? [] : ["odd"]), ...(id === "assemblyai" ? ["pollfail", "failed", "failed2", "none", "twice"] : [])]) add(`transcription/answer/${id}/${script}`, (rows) => { const m = ears(rows, id, [script]); return [hear(m), ...(id === "elevenlabs" ? ["srt", "vtt", "verbose_json"].map((f) => hear(m, { response_format: f })) : [])]; });
 }
 add("transcription/own-address", (rows) => { const m = ears(rows, "deepgram", ["ok"], { providerSpecificData: { baseUrl: " http://127.0.0.1:MOCK/v1/listen?tier=x&model=y&model=z// " } }); return [hear(m), hear(m, { language: "id ID&x" })]; });
 add("transcription/bad-address", (rows) => ["deepgram", "openai"].map((id) => hear(ears(rows, id, ["ok"], { providerSpecificData: { baseUrl: "bukan alamat" } }))));
@@ -509,5 +510,269 @@ add("transcription/accounts/without-key", (rows) => { const m = ears(rows, "open
 add("transcription/combo", (rows) => { const m = ears(rows, "openai", ["ok"]); combo(rows, "dengar", [m]); return [hear("dengar"), hear("combo/dengar")]; });
 add("transcription/refused", (rows) => { const m = ears(rows, "openai", ["ok"]); return [hear(""), hear("tidak-ada"), hear("nowhere/m"), hear("/x"), hear("x/"), hear("openai/gpt-5"), { ...hear(m), form: [["model", m]] }, { ...hear(m), form: [["file", "x", { name: "x" }]] }, { ...hear(m), form: [["model", m], ["file", ""]] }, { ...hear(m), form: [["model", m], ["file", "", { name: "x.wav", type: "audio/wav" }]] }, get("/v1/audio/transcriptions"), { method: "OPTIONS", path: "/v1/audio/transcriptions" }]; });
 add("transcription/keys", limitedKeys("/v1/audio/transcriptions", "stt", (m, _, headers) => hear(m, {}, headers), "openai", listener("openai").slice(7)));
+
+// Search. `PUBLIC` is the mock at an address that counts as one on the internet.
+const PUBLIC = "http://93.184.216.34:MOCK";
+const look = (provider, more = {}, headers) => post("/v1/search", { provider, query: "cari kopi ✓ Kediri", ...more }, headers);
+const ENGINES = Object.keys(MEDIA).filter((id) => MEDIA[id].searchConfig);
+const TALKERS = Object.keys(MEDIA).filter((id) => MEDIA[id].searchViaChat && id !== "antigravity");
+const SETUP = { "google-pse": { cx: " cx-1 " } };
+const engine = (rows, id, scripts, more = {}) => { builtin(rows, id, scripts, { ...more, providerSpecificData: { ...SETUP[id], ...more.providerSpecificData } }); return id; };
+const ODD = ["odd", "null", "list", "nolist", "bare", "hole", "many", "one", "none", "text"];
+const NEWS = { search_type: "news", max_results: 3, country: "ID", language: "id", time_range: "week", offset: 10, domain_filter: ["a.example", "-b.example", "-c.example"], content_options: { full_page: true, format: "markdown" } };
+for (const id of ENGINES) {
+  add(`search/provider/${id}`, (rows) => {
+    if (id !== "searxng") engine(rows, id, ["ok"]);
+    return [
+      look(id), look(id, NEWS), look(id, { ...NEWS, search_type: "web", time_range: "any", content_options: { full_page: 1 }, offset: 2, max_results: 2 }), look(id, { max_results: 500, offset: 25.5, search_type: "" }), look(id, { max_results: 0, offset: -3, time_range: "month", country: "", domain_filter: [] }),
+      look(id, { max_results: "4", offset: "5", time_range: "year", language: 5, provider_options: { cx: "cx-2", queryType: "Top", cursor: " c1 ", depth: "deep" } }), look(id, { max_results: 0.5, offset: 3, time_range: "day" }), look(id, { max_results: -2, search_type: "lain", time_range: "nanti", provider_options: { queryType: "Terbaru", depth: "x" } }),
+      { ...look(id), body: { model: id, query: "  cari\tﬁlm\n\n  ①  " } }, look(id, { max_results: 8, offset: 1 }), look(id, { max_results: 1, offset: 115 }), look(id, { max_results: "banyak" }),
+    ];
+  });
+}
+for (const id of ENGINES.filter((x) => x !== "searxng")) for (const script of ODD) add(`search/answer/${id}/${script}`, (rows) => { engine(rows, id, [script]); return [look(id), look(id, { search_type: "news", max_results: 200, offset: 4 })]; });
+for (const id of ["serper", "brave-search", "exa"]) for (const script of [...BROKEN, "slowhead", "cut0"]) add(`search/answer/${id}/${script}`, (rows) => { engine(rows, id, [script]); return [look(id), look(id)]; });
+add("search/slow/engine", (rows) => { engine(rows, "serper", ["silent"]); return [look("serper")]; });
+add("search/slow/chat", (rows) => { engine(rows, "perplexity", ["silent"]); return [look("perplexity")]; });
+add("search/slow/stream", (rows) => { engine(rows, "exa", ["hang"]); return [look("exa", { stream: true, outputSchema: { type: "text" } })]; });
+for (const id of TALKERS) for (const script of ["ok", ...ODD.slice(0, 3), "none", "other"]) add(`search/chat/${id}/${script}`, (rows) => { engine(rows, id, [script]); return [look(id), look(id, { max_results: 1 }), look(id, { max_results: 2.9 }), look(id, { max_results: "3" })]; });
+add("search/chat/minimax/refused", (rows) => { engine(rows, "minimax", ["refused"]); return [look("minimax")]; });
+for (const id of ["gemini", "perplexity"]) for (const script of BROKEN) add(`search/chat/${id}/${script}`, (rows) => { engine(rows, id, [script]); return [look(id)]; });
+add("search/exa/options", (rows) => {
+  engine(rows, "exa", ["ok"]);
+  return [
+    { numResults: 7, type: "deep", additionalQueries: ["a", "b"], systemPrompt: "Singkat", moderation: true, userLocation: "id", includeDomains: ["x.example"], startPublishedDate: "2026-01-02", endPublishedDate: "2026-02-03T04:05:06Z", startCrawlDate: "2026-01-02", endCrawlDate: "2026-01-02", context: { maxCharacters: 50 } },
+    { category: "company", contents: { text: { maxCharacters: 9, includeHtmlTags: true, verbosity: "full", includeSections: ["body"], excludeSections: [] }, highlights: { query: "x", maxCharacters: 1, numSentences: 2, highlightsPerUrl: 3 }, summary: { query: "y", schema: { type: "object", properties: { a: { type: "object", properties: { b: { type: "string" } } } }, required: ["a"] } }, lain: 1 }, "contents.subpages": 2, "contents.subpageTarget": ["a"], "contents.extras": { links: 1, lain: "x" }, "contents.context": true },
+    { type: "fast", compliance: "hipaa", contents: { maxAgeHours: -1 } }, { category: "apa saja", "contents.livecrawl": "always", "contents.livecrawlTimeout": 500, contents: { highlights: null } }, { category: "news", search_type: "news", context: null, userLocation: "ID", type: null, numResults: null },
+    { domain_filter: ["a.example", "-b.example"], excludeDomains: [], includeDomains: null }, { search_type: "deep" }, { search_type: "news", exa_options: { numResults: 2, category: "people" } }, { exa: { type: "instant", numResults: 1 }, numResults: 50 }, { exa_options: 5, exa: "", numResults: 2 }, { exa: [1], numResults: 3 },
+    { stream: true, outputSchema: { type: "text" } }, { stream: false, outputSchema: { type: "object", items: { type: "x" } } },
+  ].map((o) => look("exa", o));
+});
+add("search/exa/refused", (rows) => {
+  engine(rows, "exa", ["ok"]);
+  const many = Object.fromEntries(Array.from({ length: 11 }, (_, i) => [`p${i}`, {}]));
+  return [
+    { type: "aneh" }, { type: "" }, { search_type: "aneh" }, { numResults: 0 }, { numResults: 1.5 }, { numResults: "5" }, { numResults: 101 }, { category: null }, { category: " " }, { category: "x".repeat(101) }, { category: 5 }, { userLocation: "IDN" }, { userLocation: null }, { userLocation: "é1" },
+    { includeDomains: "x" }, { includeDomains: [""] }, { excludeDomains: Array(1201).fill("a.example") }, { domain_filter: [" "] }, { domain_filter: { a: 1 } }, { startPublishedDate: "" }, { endCrawlDate: 5 }, { context: "x" }, { context: { maxCharacters: 0 } }, { context: [] }, { moderation: "ya" }, { additionalQueries: [] }, { additionalQueries: ["a"] }, { additionalQueries: Array(11).fill("a"), type: "deep" },
+    { systemPrompt: " " }, { compliance: "lain" }, { compliance: "hipaa" }, { outputSchema: null }, { outputSchema: [] }, { outputSchema: { type: "x" } }, { outputSchema: { type: "object", properties: many } }, { outputSchema: { type: "object", items: { items: { items: { a: 1 } } } } }, { outputSchema: { type: "text", required: "a" } }, { outputSchema: { type: "text", properties: { a: { required: [1] } } } },
+    { stream: true }, { stream: 1 }, { "contents.text": "x" }, { "contents.text": { maxCharacters: 10001 } }, { "contents.text": { verbosity: "x" } }, { "contents.text": { includeHtmlTags: 1 } }, { "contents.text": { excludeSections: ["x"] } }, { "contents.highlights": 5 }, { "contents.highlights": { query: "" } }, { "contents.highlights": { numSentences: "1" } }, { "contents.summary": true }, { "contents.summary": { query: 5 } }, { "contents.summary": { schema: null } },
+    { "contents.context": 1 }, { "contents.livecrawl": "x" }, { "contents.livecrawlTimeout": 0 }, { "contents.maxAgeHours": 721 }, { "contents.subpages": -1 }, { "contents.subpageTarget": "" }, { "contents.subpageTarget": "x".repeat(101) }, { "contents.subpageTarget": [] }, { "contents.subpageTarget": 5 }, { "contents.livecrawl": "never", "contents.maxAgeHours": 1 }, { "contents.extras": 5 }, { "contents.extras": { links: 1001 } }, { category: "people", excludeDomains: ["a.example"] }, { category: "company", startPublishedDate: "2026-01-02" },
+    { contents: "abc" }, { contents: [1] }, { compliance: "hipaa", type: "fast", contents: { maxAgeHours: -1, summary: {} } },
+  ].map((o) => look("exa", o));
+});
+add("search/own-address/asked", (rows) => {
+  engine(rows, "serper", ["ok"]); engine(rows, "searchapi", ["ok"]);
+  const own = (id, baseUrl, more = {}) => look(id, { ...more, provider_options: { baseUrl } });
+  return [own("serper", `${PUBLIC}/own`), own("serper", ` ${PUBLIC}/own/// `, { search_type: "news" }), own("searchapi", `${PUBLIC}/own/a b/search`), own("searchapi", `${PUBLIC}/own/search`, { max_results: 1 }), own("serper", ""), own("serper", 5), ...[301, 302, 303, 307, 308].map((n) => own("serper", `${PUBLIC}/moved-${n}`)), own("searchapi", `${PUBLIC}/moved-302/search`)];
+});
+add("search/own-address/refused", (rows) => {
+  engine(rows, "serper", ["ok"]);
+  return ["bukan alamat", "ftp://a.example", "http://127.0.0.1:MOCK/own", "http://localhost/x", "http://x.internal", "http://10.1.2.3", "http://[::1]/", "http://[2606:4700::1111]/", "http://u:p@93.184.216.34/", "http://tidak-ada.example/", "http://0x7f.1/", "http://100.64.0.1/", "http://172.32.0.1:1/x", "file:///etc/passwd", "http://[::ffff:93.184.216.34]/"].map((baseUrl) => look("serper", { provider_options: { baseUrl } }));
+});
+add("search/own-address/saved", (rows) => { engine(rows, "serper", ["ok"], { providerSpecificData: { baseUrl: `${PUBLIC}/own` } }); return [look("serper"), look("serper", { provider_options: { baseUrl: " " } })]; });
+add("search/own-address/saved-inside", (rows) => { engine(rows, "serper", ["ok"], { providerSpecificData: { baseUrl: "http://127.0.0.1:MOCK/own" } }); return [look("serper")]; });
+for (const script of ["huge", "e500", "reset0", "badjson"]) add(`search/own-address/${script}`, (rows) => { engine(rows, "serper", [script]); return [look("serper", { provider_options: { baseUrl: `${PUBLIC}/own` } })]; });
+add("search/own-address/moved-inside", (rows) => { engine(rows, "searchapi", ["ok"]); return [look("searchapi", { provider_options: { baseUrl: `${PUBLIC}/inside/search` } })]; });
+add("search/google-without-cx", (rows) => { builtin(rows, "google-pse", ["ok"]); return [look("google-pse"), look("google-pse", { provider_options: { cx: "cx-3" } })]; });
+add("search/accounts/next", (rows) => { engine(rows, "serper", ["e429", "e500", "ok"]); return times(3, look("serper")); });
+add("search/accounts/none-left", (rows) => { engine(rows, "tavily", ["e429", "e500"]); return times(3, look("tavily")); });
+add("search/accounts/refused-at-once", (rows) => { engine(rows, "serper", ["e400", "ok"]); return times(2, look("serper")); });
+add("search/accounts/none", () => [look("serper"), look("gemini"), look("ollama-search")]);
+add("search/accounts/without-key", (rows) => { engine(rows, "serper", ["ok"], { apiKey: "" }); engine(rows, "gemini", ["ok"], { apiKey: "" }); return [look("serper"), look("gemini")]; });
+add("search/accounts/waited", (rows) => { engine(rows, "serper", ["ok"], { rateLimitedUntil: later(-5), testStatus: "unavailable", lastError: "Too fast", errorCode: 429, backoffLevel: 2 }); return [look("serper")]; });
+add("search/accounts/borrowed", (rows) => { builtin(rows, "ollama", ["e429", "ok"]); return times(2, look("ollama-search")); });
+add("search/accounts/own-first", (rows) => { builtin(rows, "ollama", ["ok"]); engine(rows, "ollama-search", ["e401"]); return times(2, look("ollama-search")); });
+add("search/accounts/locked-for-search-only", (rows) => { engine(rows, "exa", ["e429"]); return [look("exa"), post("/v1/web/fetch", { provider: "exa", url: "http://93.184.216.34/" })]; });
+add("search/names", (rows) => { engine(rows, "brave-search", ["ok"]); const alias = aliases.idToAlias?.["brave-search"] || "brave"; return [look(alias), look("brave-search/search"), look("deepseek"), look("tidak-ada"), look("openai/gpt-5"), look("xai/x"), look("serper ")]; });
+add("search/combos", (rows) => { engine(rows, "serper", ["e500"]); engine(rows, "tavily", ["ok"]); combo(rows, "cari", ["serper", "tavily"]); combo(rows, "luar", ["tidak-ada", "gemini"]); combo(rows, "bersarang", ["serper", "cari"]); return [look("cari"), look("combo/cari"), look("luar"), look("combo/tidak"), look("bersarang")]; });
+add("search/combos-round-robin", (rows) => { engine(rows, "serper", ["ok"]); engine(rows, "tavily", ["ok"]); combo(rows, "cari", ["serper", "tavily"]); return { steps: times(4, look("cari")), settings: { comboStrategy: "round-robin" } }; });
+const REFUSED_LOOKUP = (path, good) => REFUSED(path, good, "serper").concat(post(path, { ...good, provider: 7 }), post(path, { ...good, provider: "", model: "" }));
+add("search/refused", (rows) => { engine(rows, "serper", ["ok"]); return [...REFUSED_LOOKUP("/v1/search", { query: "cari x" }), ...["", "  ", 5, null, ["a"], "\u0001x", "\u3000"].map((query) => look("serper", { query })), look("serper", { country: 5 }), look("serper", { domain_filter: "abc" }), look("tavily", { domain_filter: [5] })]; });
+add("search/keys", (rows) => {
+  engine(rows, "serper", ["ok"]);
+  combo(rows, "gabung", ["serper"]);
+  key(rows, "sk-all"); key(rows, "sk-kind", { allowedKinds: ["webSearch"] }); key(rows, "sk-other", { allowedKinds: ["webFetch"] }); key(rows, "sk-provider", { allowedProviders: ["tavily"] }); key(rows, "sk-combos", { allowedCombos: [] });
+  return { settings: LOCKED, steps: [look("serper"), ...["nope", "sk-all", "sk-kind", "sk-other", "sk-provider", "sk-combos"].flatMap((k) => [look("serper", {}, bearer(k)), look("gabung", {}, bearer(k))]), look("serper", {}, { ...FAR, "x-api-key": "sk-all" })] };
+});
+
+// Web pages.
+const read_ = (provider, more = {}, headers) => post("/v1/web/fetch", { provider, url: "http://93.184.216.34/hal?a=1", ...more }, headers);
+const READERS = Object.keys(MEDIA).filter((id) => MEDIA[id].fetchConfig);
+for (const id of READERS) {
+  add(`fetch/provider/${id}`, (rows) => { builtin(rows, id, ["ok"]); return [read_(id), ...["markdown", "text", "html", "x", "", 5].map((format) => read_(id, { format })), ...[10, 0, -5, "7", "x", 1e9, 2.5, null].map((max_characters) => read_(id, { max_characters }))]; });
+  for (const script of ["odd", "null", "other", "empty", "strange", "refused", "refused2", "failed", "failed2", "heading", "untitled", ...BROKEN]) {
+    if (/^(failed|heading|untitled)/.test(script) && !{ tinyfish: /failed/, "jina-reader": /heading|untitled/ }[id]?.test(script)) continue;
+    add(`fetch/answer/${id}/${script}`, (rows) => { builtin(rows, id, [script]); return [read_(id), read_(id, { max_characters: 12 })]; });
+  }
+}
+add("fetch/pages", (rows) => {
+  builtin(rows, "exa", ["ok"]);
+  return ["", 5, "bukan alamat", "ftp://a.example", "http://127.0.0.1/", "http://localhost:8080", "http://nas.local/", "http://10.0.0.1", "http://192.168.1.1", "http://169.254.169.254/latest", "http://[::1]/", "http://[fd00::1]/", "http://[2606:4700::1]/", "http://u@93.184.216.34/", "http://:p@93.184.216.34/", "http://93.184.216.34:1/x y", "https://93.184.216.34", "http://tidak-ada.example/", "HTTP://93.184.216.34", "http://2130706433/", "http://1.1/", "http://224.0.0.1/", "http://ip6-loopback/"].map((url) => read_("exa", { url }));
+});
+add("fetch/accounts/next", (rows) => { builtin(rows, "firecrawl", ["e429", "e500", "ok"]); return times(3, read_("firecrawl")); });
+add("fetch/accounts/none-left", (rows) => { builtin(rows, "jina-reader", ["e429", "e500"]); return times(3, read_("jina-reader")); });
+add("fetch/accounts/none", () => [read_("firecrawl"), read_("jina-reader")]);
+add("fetch/accounts/without-key", (rows) => { for (const id of READERS) builtin(rows, id, ["ok"], { apiKey: "", accessToken: "sk-ok" }); return READERS.map((id) => read_(id)); });
+add("fetch/accounts/final", (rows) => { builtin(rows, "firecrawl", ["e400", "ok"]); return times(2, read_("firecrawl")); });
+add("fetch/names", (rows) => { builtin(rows, "jina-reader", ["ok"]); return [read_(aliases.idToAlias?.["jina-reader"] || "jina"), { ...read_("x"), body: { model: "jina-reader", url: "http://93.184.216.34/" } }, read_("jina-reader/fetch"), read_("serper"), read_("tidak-ada")]; });
+add("fetch/combos", (rows) => { builtin(rows, "firecrawl", ["e500"]); builtin(rows, "exa", ["ok"]); combo(rows, "baca", ["firecrawl", "exa"]); combo(rows, "luar", ["serper", "tidak-ada"]); return [read_("baca"), read_("combo/baca", { format: "html" }), read_("luar")]; });
+add("fetch/refused", (rows) => { builtin(rows, "exa", ["ok"]); return REFUSED_LOOKUP("/v1/web/fetch", { url: "http://93.184.216.34/" }); });
+add("fetch/keys", (rows) => {
+  builtin(rows, "exa", ["ok"]);
+  combo(rows, "gabung", ["exa"]);
+  key(rows, "sk-all"); key(rows, "sk-kind", { allowedKinds: ["webFetch"] }); key(rows, "sk-other", { allowedKinds: ["webSearch"] }); key(rows, "sk-provider", { allowedProviders: ["tavily"] }); key(rows, "sk-combos", { allowedCombos: [] });
+  return { settings: LOCKED, steps: [read_("exa"), ...["nope", "sk-all", "sk-kind", "sk-other", "sk-provider", "sk-combos"].flatMap((k) => [read_("exa", {}, bearer(k)), read_("gabung", {}, bearer(k))]), read_("exa", {}, { ...FAR, "x-api-key": "sk-all" })] };
+});
+
+// Videos.
+const film = (model, more = {}, headers, action = "generations") => post(`/v1/videos/${action}`, { ...(model === undefined ? {} : { model }), prompt: "Kucing berlari ✓", duration: 5, ...more }, headers);
+const poll = (id, connection, query = "", headers = {}) => get(`/v1/videos/${id}${query}`, { ...(connection ? { "x-connection-id": connection } : {}), ...headers });
+const filmer = (id) => ofType(id, "video") || "film-1";
+/** Accounts that may also make the videos of `filmer`. */
+const studio = (rows, id, scripts, more = {}) => { builtin(rows, id, scripts, { ...more, providerSpecificData: { ...(ofType(id, "video") ? {} : { enabledModels: [filmer(id)] }), ...more.providerSpecificData } }); return `${id}/${filmer(id)}`; };
+for (const id of ["xai", "openrouter"]) {
+  add(`video/provider/${id}`, (rows) => {
+    const m = studio(rows, id, ["ok"]);
+    const own = rows.connections[0].id;
+    return [film(m), film(m, { image: { url: INLINE }, n: 1.5 }, { "idempotency-key": "kunci-1" }), film(m, {}, {}, "edits"), film(m, {}, {}, "extensions"), film(m, {}, { "x-connection-id": own }), film(m, {}, { "x-connection-id": "lain" }), poll("vid-1", own), poll("vid%201%2Fx", own), poll("vid-1", own, `?provider=${id}`), poll("vid-1", own, "?provider=lain"), poll("vid-1"), poll("vid-1", "tidak-ada")];
+  });
+  for (const script of ["odd", "other", "leak-rahasia-panjang", ...BROKEN]) add(`video/answer/${id}/${script}`, (rows) => { const m = studio(rows, id, [script]); return [film(m), poll("vid-1", rows.connections[0].id), film(m)]; });
+}
+add("video/unnamed", (rows) => { studio(rows, "xai", ["ok"]); return [film(undefined), film(""), film(null), film(filmer("xai")), film("tidak-dikenal"), film(0), { ...film("x"), raw: "null", body: undefined }, { ...film("x"), raw: "[1]", body: undefined }, { ...film("x"), raw: " { \"prompt\" : \"x\" , \"n\": 1.0 } ", body: undefined }]; });
+add("video/forms", (rows) => {
+  studio(rows, "xai", ["ok"]); studio(rows, "openrouter", ["ok"]);
+  const form = { method: "POST", path: "/v1/videos/edits", form: [["model", "xai/film-1"], ["prompt", "x"], ["video", "ISI\u0001\r\nfilm", { name: "a.mp4", type: "video/mp4" }]] };
+  return [form, { method: "POST", path: "/v1/videos/generations", headers: { "content-type": "text/plain" }, raw: "teks ✓" }, { method: "POST", path: "/v1/videos/generations", headers: { "content-type": "" }, raw: "{}" }, { method: "POST", path: "/v1/videos/generations", headers: { "content-type": "Application/JSON" }, raw: "{}" }, { method: "POST", path: "/v1/videos/generations", headers: { "content-type": "application/json; charset=utf-8" }, raw: "\uFEFF{\"prompt\":\"x\"}" }];
+});
+add("video/names", (rows) => { const m = studio(rows, "openrouter", ["ok"]); builtin(rows, "openai", ["ok"]); combo(rows, "gabung", [m]); return [film("gabung"), film("combo/gabung"), film("openai/sora"), film("deepseek/x"), film("nowhere/x"), film("/x"), film("x/"), film("openrouter/bukan-film"), film("openrouter/"), film(`${aliases.idToAlias?.openrouter || "openrouter"}/${filmer("openrouter")}`)]; });
+add("video/accounts/next", (rows) => { const m = studio(rows, "openrouter", ["e429", "e401", "ok"]); return times(3, film(m)); });
+add("video/accounts/not-after-a-start", (rows) => { const m = studio(rows, "openrouter", ["e500", "ok"]); return times(3, film(m)); });
+add("video/accounts/none-left", (rows) => { const m = studio(rows, "openrouter", ["e429", "e403"]); return times(3, film(m)); });
+add("video/accounts/none-left-unnamed", (rows) => { studio(rows, "xai", ["e429"]); return times(2, film(undefined)); });
+add("video/accounts/none", () => [film(undefined), film("xai/x"), film(filmer("openrouter"))]);
+add("video/accounts/polled-while-locked", (rows) => { const m = studio(rows, "openrouter", ["e429", "ok"]); const [a, b] = rows.connections.map((c) => c.id); return [film(m), poll("vid-1", a), poll("vid-1", b), poll("vid-1", a)]; });
+add("video/accounts/polled-off", (rows) => { studio(rows, "xai", ["ok"], { isActive: 0 }); builtin(rows, "openai", ["ok"]); return rows.connections.map((c) => poll("vid-1", c.id)); });
+add("video/accounts/polled-waited", (rows) => { studio(rows, "xai", ["ok"], { rateLimitedUntil: later(-5), testStatus: "unavailable", lastError: "Too fast", errorCode: 429, backoffLevel: 2 }); return [poll("vid-1", rows.connections[0].id)]; });
+// Accounts with a token to renew are Node's, also when they are asked how it is going.
+add("video/accounts/polled-in-node", (rows) => { studio(rows, "xai", ["ok"], { authType: "oauth", apiKey: undefined, accessToken: "sk-ok-token", refreshToken: "sk-ok-renew", expiresAt: later(90000) }); return [poll("vid-1", rows.connections[0].id), film(undefined)]; });
+add("video/refused", (rows) => { const m = studio(rows, "openrouter", ["ok"]); return [...["{not json", "", "5", "\"x\""].map((raw) => ({ method: "POST", path: "/v1/videos/generations", raw })), film(7), film({ a: 1 }), film(["x"]), film(m, { x: "y".repeat(9 * 1024 * 1024) }), get("/v1/videos/generations"), get("/v1/videos"), get("/v1/videos/a/b"), { method: "DELETE", path: "/v1/videos/vid-1" }, { method: "OPTIONS", path: "/v1/videos/vid-1" }, { method: "OPTIONS", path: "/v1/videos/edits" }, { method: "POST", path: "/v1/videos/lain", body: {} }]; });
+add("video/keys", (rows) => {
+  const m = studio(rows, "openrouter", ["ok"]);
+  const own = rows.connections[0].id;
+  key(rows, "sk-all"); key(rows, "sk-kind", { allowedKinds: ["video"] }); key(rows, "sk-other", { allowedKinds: ["llm"] }); key(rows, "sk-provider", { allowedProviders: ["xai"] });
+  return { settings: LOCKED, steps: [film(m), poll("vid-1", own), { ...film(m), body: undefined, raw: "{rusak" }, ...["nope", "sk-all", "sk-kind", "sk-other", "sk-provider"].flatMap((k) => [film(m, {}, bearer(k)), poll("vid-1", own, "", bearer(k))]), film(m, {}, { ...FAR, "x-api-key": "sk-all" })] };
+});
+
+// ── other ways to ask, and small questions ──────────────────────────────────
+
+const PLAIN = ["ok", "think", "tools", "nousage", "cutoff", "filter", "empty", "comments", "crlf", "cut", "cut0", "nodone", "bytes", "reset", "gz", "jsonforstream", "sseforjson", "badjson", "sseerr", "sseerrlate", "e400", "e429ra", "e500", "policy"];
+
+/** After a failure the account waits, so requests that fail get a case each. */
+function apart(name, script, steps, build) {
+  const parts = FAILING.test(script) ? steps.map((s) => [s]) : [steps];
+  parts.forEach((part, i) => add(parts.length > 1 ? `${name}/${i}` : name, (rows) => part.map(build(rows))));
+}
+const FAILING = /^(e\d|quota|policy|billing|badjson|html|plain|nobody|reset0|cut0)/;
+
+// Google's format.
+const google = (model, { stream = false, query = "", headers, raw, ...body } = {}) => ({ ...post(`/v1beta/models/${model}:${stream ? "streamGenerateContent" : "generateContent"}${query}`, { contents: [{ role: "user", parts: [{ text: "Halo" }] }], ...body }, headers), ...(raw === undefined ? {} : { body: undefined, raw }) });
+const TALK = {
+  systemInstruction: { parts: [{ text: "Jawab singkat." }, { text: "Pakai bahasa Indonesia." }] },
+  contents: [{ role: "user", parts: [{ text: "Apa ini?" }, { inlineData: { mimeType: "image/png", data: PIXEL } }] }, { role: "model", parts: [{ text: "Titik." }] }, { parts: [{ text: "Lanjut" }, { text: 5 }, { text: null }] }],
+  generationConfig: { maxOutputTokens: 700, temperature: 0.4, topP: 0.9 },
+};
+for (const kind of Object.keys(KINDS)) {
+  for (const script of kind === "chat" ? PLAIN : ["ok", "think", "tools", "cutoff", "e400"]) {
+    apart(`gemini/${kind}/${script}`, script, [true, false], (rows) => { const { prefix } = compatible(rows, kind, [script]); return (stream) => google(`${prefix}/m-1`, { stream, ...(script === "ok" ? TALK : {}) }); });
+  }
+}
+add("gemini/names", (rows) => {
+  const { prefix, id } = compatible(rows, "chat", ["ok"]);
+  builtin(rows, "gemini", ["ok"]); builtin(rows, "deepseek", ["ok"]); combo(rows, "gabung", [`${prefix}/m-1`]);
+  const path = (p) => ({ ...google("x"), path: p });
+  return [...["gemini-2.5-flash", "gemini/gemini-2.5-flash", "models/gemini-2.5-flash", "deepseek/deepseek-chat", "deepseek-chat", "gabung", "combo/gabung", `${id}/m-1`, `${prefix}/a/b`, `${prefix}/m%20x`, "nowhere/m", "tak-ada"].flatMap((m) => [google(m), google(m, { stream: true })]),
+    ...["", "/", `/${prefix}/m-1`, `/${prefix}/m-1:countTokens`, `/${prefix}/:generateContent`, `/${prefix}%2Fm-1:generateContent`, `/${prefix}/m-1%3AgenerateContent`, `/${prefix}/m-1:generateContent:streamGenerateContent`].map((p) => path(`/v1beta/models${p}`)), path(`/api/v1beta/models/${prefix}/m-1:generateContent`), path(`/v1beta/${prefix}/m-1:generateContent`), path("/v1beta"), path("/v1beta/openai/chat/completions")];
+});
+add("gemini/list", () => [get("/v1beta/models"), get("/api/v1beta/models"), get("/v1beta/models/"), get("/v1beta/models/gemini-2.5-flash"), get("/v1beta")]);
+add("gemini/odd", (rows) => {
+  const m = `${compatible(rows, "chat", ["ok"]).prefix}/m-1`;
+  const odd = [{ contents: null }, { contents: undefined }, { contents: [] }, { contents: [{}] }, { contents: [5, "a"] }, { contents: [{ parts: null }, { parts: [] }] }, { contents: [{ parts: [{}, { text: { a: 1 } }, { text: ["x", null, "y"] }, 7] }] }, { systemInstruction: "teks" }, { systemInstruction: {} }, { systemInstruction: { parts: [{}] } }, { system_instruction: { parts: [{ text: "x" }] } }, { generationConfig: null }, { generationConfig: { maxOutputTokens: "9", temperature: null } }, { model: "lain", stream: true, max_tokens: 3 }, { safetySettings: [], tools: [{ functionDeclarations: [{ name: "a" }] }] }];
+  return [...odd.map((b) => google(m, b)), ...["{not json", "", "[]", "5", "\"x\"", "false"].map((raw) => google(m, { raw })), google(m, { x: "y".repeat(9 * 1024 * 1024) }), google(m, { headers: { accept: "text/event-stream" } })];
+});
+// These stop Node in the middle, with a trace of its own code in the log.
+for (const [name, body] of Object.entries({ null: { raw: "null" }, "null-content": { contents: [null] }, "null-part": { contents: [{ parts: [null] }] }, "text-for-parts": { contents: [{ parts: "x" }] }, "text-for-system": { systemInstruction: { parts: "x" } }, "one-content": { contents: { parts: [{ text: "a" }] } }, "number-for-contents": { contents: 5 } })) {
+  add(`gemini/stumble/${name}`, (rows) => [google(`${compatible(rows, "chat", ["ok"]).prefix}/m-1`, body)]);
+}
+add("gemini/keys", (rows) => {
+  const m = `${compatible(rows, "chat", ["ok"]).prefix}/m-1`;
+  key(rows, "sk-right");
+  return { settings: LOCKED, steps: [google(m), google(m, { headers: bearer("nope") }), google(m, { headers: bearer("sk-right") }), google(m, { headers: { "x-api-key": "sk-right" } }), google(m, { headers: { "x-goog-api-key": "sk-right" } }), google(m, { query: "?key=sk-right" }), google(m, { headers: { ...FAR, "x-goog-api-key": "sk-right" } }), google(m, { headers: FAR }), get("/v1beta/models"), get("/v1beta/models", FAR)] };
+});
+// Speech goes to Google as it is.
+const AUDIO = { generationConfig: { responseModalities: ["AUDIO"], speechConfig: { voiceConfig: { prebuiltVoiceConfig: { voiceName: "Kore" } } } } };
+const VOICE = "gemini-2.5-flash-preview-tts";
+for (const script of ["ok", "gz", "nobody", "reset", "reset0", "silent", "e400", "e401", "e403", "e404", "e429", "e429ra", "quota", "e500", "e503"]) add(`gemini/speech/${script}`, (rows) => { builtin(rows, "gemini", [script, "ok"]); return [google(VOICE, AUDIO)]; });
+add("gemini/speech/all-fail", (rows) => { builtin(rows, "gemini", ["e429ra", "reset0", "e500"]); return [google(VOICE, AUDIO), google(VOICE, AUDIO)]; });
+add("gemini/speech/none", () => [google(VOICE, AUDIO)]);
+add("gemini/speech/names", (rows) => { builtin(rows, "gemini", ["ok"], { name: "saya@contoh.id" }); return [google(VOICE), google(`gemini/${VOICE}`, AUDIO), google(`models/${VOICE}`, AUDIO), google(`models/gemini/${VOICE}`, AUDIO), google("gemini-2.5-flash", { generationConfig: { responseModalities: ["TEXT", "audio"] } }), google("gemini-2.5-flash", { generationConfig: { responseModalities: "AUDIO" } }), google(`openai/${VOICE}`, AUDIO), google("a%20b", AUDIO), google(VOICE, { ...AUDIO, stream: true, query: "?alt=sse&key=rahasia&x=a%20b&x=%C3%A9" }), google(VOICE, { ...AUDIO, query: "?key=rahasia" }), google(VOICE, { ...AUDIO, raw: "null" }), google(VOICE, { ...AUDIO, raw: "{" }), google(VOICE, { ...AUDIO, headers: { "content-type": "application/json; charset=utf-8", "x-connection-id": "lain" } })]; });
+add("gemini/speech/token", (rows) => { builtin(rows, "gemini", ["ok"], { authType: "oauth", apiKey: undefined, accessToken: "sk-ok-token" }); builtin(rows, "gemini", ["ok"], { apiKey: undefined }); return [google(VOICE, AUDIO)]; });
+add("gemini/speech/empty-account", (rows) => { builtin(rows, "gemini", ["ok"], { apiKey: "" }); return [google(VOICE, AUDIO)]; });
+add("gemini/speech/locked", (rows) => { builtin(rows, "gemini", ["ok"], { [`modelLock_${VOICE}`]: later(90), testStatus: "unavailable", lastError: "Too fast", errorCode: 429 }); return [google(VOICE, AUDIO)]; });
+add("gemini/speech/keys", (rows) => {
+  builtin(rows, "gemini", ["ok"]); key(rows, "sk-right"); key(rows, "sk-off", { isActive: 0 });
+  return { settings: LOCKED, steps: [{}, { headers: bearer("nope") }, { headers: bearer("sk-right") }, { headers: { "x-goog-api-key": "sk-right" } }, { headers: { "x-api-key": "sk-right" } }, { query: "?key=sk-right" }, { headers: bearer("") }, { headers: bearer("sk-off") }].map((more) => google(VOICE, { ...AUDIO, ...more })) };
+});
+
+// Ollama's format.
+const ollama = (model, more = {}, headers) => post("/v1/api/chat", { model, messages: [{ role: "user", content: "Halo" }], ...more }, headers);
+for (const kind of Object.keys(KINDS)) {
+  for (const script of kind === "chat" ? [...PLAIN, "onlytool", "blank"] : ["ok", "think", "tools", "e400"]) {
+    apart(`ollama/${kind}/${script}`, script, [undefined, true, false], (rows) => { const { prefix } = compatible(rows, kind, [script]); return (stream) => ollama(`${prefix}/m-1`, { stream }); });
+  }
+}
+add("ollama/odd", (rows) => {
+  const m = `${compatible(rows, "chat", ["ok"]).prefix}/m-1`;
+  return [ollama(undefined), ollama(""), ollama(5), ollama("nowhere/m"), ollama("tak-ada"), ollama(m, {}, { accept: "text/event-stream" }), ollama(`${m}[1m]`, { stream: true }), ...["{not json", "", "[]", "5"].map((raw) => ({ method: "POST", path: "/v1/api/chat", raw })), ollama(m, { x: "y".repeat(9 * 1024 * 1024) }), get("/v1/api/chat"), { ...ollama(m), path: "/api/v1/api/chat" }];
+});
+add("ollama/keys", (rows) => { const m = `${compatible(rows, "chat", ["ok"]).prefix}/m-1`; key(rows, "sk-right"); return { settings: LOCKED, steps: [ollama(m), ollama(m, { stream: true }, bearer("sk-right"))] }; });
+
+// The short form of the Responses endpoint.
+for (const kind of Object.keys(KINDS)) {
+  for (const script of ["ok", "tools", "think", "e400", "cut0"]) {
+    apart(`compact/${kind}/${script}`, script, [undefined, true, false], (rows) => { const { prefix } = compatible(rows, kind, [script]); return (stream) => ({ ...ask("responses", `${prefix}/m-1`, { stream, size: script === "ok" ? "rich" : "small" }), path: "/v1/responses/compact" }); });
+  }
+}
+add("compact/odd", (rows) => { const m = `${compatible(rows, "chat", ["ok"]).prefix}/m-1`; const at = { path: "/v1/responses/compact" }; return [{ ...ask("responses", m, { headers: { accept: "application/json" } }), ...at }, { ...ask("responses", "nowhere/m"), ...at }, ...["{not json", "", "[]", "\"x\""].map((raw) => ({ method: "POST", ...at, raw })), { ...ask("responses", m, { x: "y".repeat(9 * 1024 * 1024) }), ...at }, { ...ask("responses", m), path: "/v1/v1/responses/compact" }]; });
+
+// The length of a prompt.
+add("count/shapes", () => {
+  const all = [{}, [], 5, "teks", true, { messages: "x" }, { messages: {} }, { messages: [null, 5, "a", [], {}] }, { system: "é😀", messages: [{ content: "é😀" }] }, { system: [{ type: "text", text: "abc" }, null], tools: [{ name: "x", input_schema: { type: "object", properties: { a: { type: "string" } } } }] }, { system: 12.5, tools: true }, { messages: [{ content: 1e21 }, { content: { a: [1, 2, { b: null }] } }, { content: false }] },
+    { messages: [{ content: [null, "teks", 5, ["a", "b"], { type: "text" }, { type: "text", text: ["a", { b: "c" }] }, { type: "tool_use", id: "x", name: "ab", input: { k: "v" } }, { type: "tool_result", tool_use_id: "x", content: [{ type: "text", text: "isi" }] }, { type: "tool_result", content: "isi" }, { type: "thinking", thinking: "pikir", signature: "s" }, { type: "image", source: { type: "base64", data: "AAAA" } }, { type: 5, z: 1 }] }] }];
+  const at = "/v1/messages/count_tokens";
+  return [...all.map((b) => post(at, b)), ...["", "{", "null ", " {} ", "\ufeff{}", "nul"].map((raw) => ({ method: "POST", path: at, raw })), post(at, { messages: [{ content: "y".repeat(9 * 1024 * 1024) }] }), ...["/v1/v1/messages/count_tokens", "/api/v1/messages/count_tokens", `${at}?beta=true`].map((p) => post(p, { system: "abcde" })), get(at), post(at, {}, FAR)];
+});
+add("count/null", () => [{ method: "POST", path: "/v1/messages/count_tokens", raw: "null" }]);
+
+// Facts about models.
+const about = (id, more = "") => get(`/v1/models/info?id=${encodeURIComponent(id)}${more}`);
+const REGISTRY = read("registry");
+const NAMES = [...new Set([...Object.keys(models), ...REGISTRY.flatMap((e) => [e.id, e.alias, e.uiAlias, ...(e.aliases || [])]).filter(Boolean)])];
+for (let part = 0; part < 6; part++) {
+  add(`info/models/${part}`, () => NAMES.filter((_, i) => i % 6 === part).flatMap((alias) => {
+    const own = models[alias] || models[aliases.idToAlias?.[alias]] || [];
+    const kinds = [...new Set(own.map((m) => m.kind || m.type || "llm"))];
+    return [...kinds.map((k) => about(`${alias}/${own.find((m) => (m.kind || m.type || "llm") === k).id}`)), about(`${alias}/search`), about(`${alias}/fetch`)];
+  }));
+}
+add("info/kinds", () => ["", "&kind=llm", "&kind=tts", "&kind=image", "&kind=", "&kind=x", "&kind=embedding"].flatMap((k) => ["openai/gpt-image-1", "openai/gpt-4o-mini-tts", "gemini/gemini-2.5-flash", "openai/text-embedding-3-small"].map((id) => about(id, k))));
+add("info/refused", () => [get("/v1/models/info"), get("/v1/models/info?id="), about("x"), about("/"), about("a/"), about("nowhere/m"), about("openai/tak-ada"), about("openai/é \"x\""), get("/v1/models/info?id=openai/gpt-5&id=x"), get("/v1/models/info?ID=openai/gpt-5"), { method: "POST", path: "/v1/models/info", body: {} }, get("/v1/models/info?id=openai/search", FAR), get("/v1/models/info/x"), get("/v1/v1/models/info?id=exa/search"), get("/api/v1/models/info?id=exa/search")]);
+
+// What browsers ask before they send something from another website.
+const WAYS = ["chat/completions", "messages", "messages/count_tokens", "responses", "responses/compact", "api/chat", "models", "models/info", "models/image", "models/none", "models/a/b", "embeddings", "systemone", "images/generations", "audio/speech", "audio/transcriptions", "audio/voices", "search", "web/fetch", "videos/generations", "videos/vid-1", "videos", "nothing", ""];
+const before = (path, headers = {}) => ({ method: "OPTIONS", path, headers: { origin: "http://localhost:3000", "access-control-request-method": "POST", ...headers } });
+add("before/v1", () => [...WAYS.map((w) => before(`/v1/${w}`)), ...["/v1", "/v1/v1", "/api/v1", "/codex/x", "/responses", "/systemone", "/v1beta", "/v1beta/models", "/v1beta/models/", "/v1beta/models/x", "/v1beta/models/a/b:generateContent", "/v1/v1/messages", "/api/v1/search"].map((p) => before(p))]);
+add("before/far", () => ["/v1/messages", "/v1beta/models"].flatMap((p) => [before(p, FAR), before(p, { origin: "https://situs.example" })]));
+add("before/open", () => ({ settings: { allowRemoteNoApiKey: true }, steps: ["/v1/messages", "/v1beta/models/x"].map((p) => before(p, FAR)) }));
+add("models/root", (rows) => { builtin(rows, "deepseek", ["ok"]); return [get("/v1"), get("/v1/v1"), get("/api/v1"), get("/v1/"), get("/v1?x=1"), { method: "POST", path: "/v1", body: {} }]; });
 
 export const HOSTS = [...new Set([...JSON.stringify([PROVIDERS, MEDIA]).matchAll(/https:\/\/([a-zA-Z0-9.-]+[a-zA-Z0-9])/g)].map((m) => m[1]))];

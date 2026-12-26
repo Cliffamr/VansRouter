@@ -300,30 +300,27 @@ pub struct Pinned<'a> {
     pub url: &'a url::Url,
     pub address: std::net::SocketAddr,
     pub headers: Headers,
-    /// Follow redirects that stay on the same host.
-    pub redirects: bool,
+    /// With a body it is a POST.
+    pub body: Option<Bytes>,
     /// Whether a proxy from the environment is used.
     pub env_proxy: bool,
 }
 impl Http {
+    /// Leaves redirects to the caller.
     pub async fn fetch_pinned(&self, p: Pinned<'_>) -> Result<reqwest::Response, Failed> {
-        use reqwest::redirect::Policy;
-        let host = p.url.host_str().unwrap_or_default().to_owned();
-        let policy = if p.redirects {
-            let host = host.clone();
-            Policy::custom(move |a| if a.previous().len() <= 20 && a.url().host_str() == Some(host.as_str()) { a.follow() } else { a.stop() })
-        } else {
-            Policy::none()
-        };
-        let mut b = reqwest::Client::builder().user_agent(&self.agent).connect_timeout(CONNECT).redirect(policy).no_proxy();
+        let mut b = reqwest::Client::builder().user_agent(&self.agent).connect_timeout(CONNECT).redirect(reqwest::redirect::Policy::none()).no_proxy();
         for c in &self.extra_roots {
             b = b.add_root_certificate(c.clone());
         }
         b = match env_proxy(p.url.as_str()).filter(|_| p.env_proxy) {
             Some(proxy) => b.proxy(reqwest::Proxy::all(with_scheme(&proxy)).map_err(|e| Failed::new(e.to_string()))?),
-            None => b.resolve(&host, p.address),
+            None => b.resolve(p.url.host_str().unwrap_or_default(), p.address),
         };
-        let mut r = b.build().map_err(|e| Failed::new(e.to_string()))?.get(p.url.clone());
+        let client = b.build().map_err(|e| Failed::new(e.to_string()))?;
+        let mut r = match p.body {
+            Some(body) => client.post(p.url.clone()).body(body),
+            None => client.get(p.url.clone()),
+        };
         for (k, v) in &p.headers {
             r = r.header(k.as_str(), v.as_str());
         }

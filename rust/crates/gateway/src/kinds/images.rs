@@ -83,7 +83,7 @@ impl Work for Picture<'_> {
             return Err(fault(up.status, format_provider_error(up.status, &text, None)));
         }
         let made = pictures(form, app, &mut up, &r, body.g("prompt")).await.map_err(|e| fault(502, e.message))?;
-        if query(&o.job.client, "response_format") == "binary" {
+        if o.job.client.query("response_format") == "binary" {
             let first = made.g("data").at(0);
             let bytes = match first.g("b64_json").nes() {
                 Some(b64) => js::b64_decode(b64),

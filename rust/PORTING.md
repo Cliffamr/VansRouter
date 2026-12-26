@@ -24,9 +24,11 @@ processes use the same SQLite database.
 | Token savers: RTK, Headroom, Caveman, Ponytail, custom prompts | `open-sse/rtk` | done |
 | Chat pipeline, streaming, fallback, combos | `open-sse/handlers`, `services`, `src/sse` | done for API-key providers |
 | Database, API keys, usage | `src/lib/db` | done |
-| `/v1/chat/completions`, `/v1/messages`, `/v1/responses`, `/codex/*`, `/v1/models` | `src/app/api/v1` | done |
+| `/v1/chat/completions`, `/v1/messages`, `/v1/responses` (and `/compact`), `/codex/*`, `/v1/models` | `src/app/api/v1` | done |
+| `/v1beta/models` (Google's format), `/v1/api/chat` (Ollama's), `/v1/messages/count_tokens`, `/v1/models/info`, `OPTIONS` | `src/app/api/v1`, `v1beta` | done |
+| `/v1/embeddings`, `/v1/systemone`, `/v1/images/generations`, `/v1/audio/speech`, `/v1/audio/transcriptions`, `/v1/search`, `/v1/web/fetch`, `/v1/videos/*` | `src/sse/handlers`, `open-sse/handlers` | done for API-key providers |
 | Server, proxy to Node, live usage, console log, circuit breakers | `src/app/api`, `custom-server.js` | done |
-| Other `/v1` endpoints (embeddings, images, audio, search, ...) | `src/app/api/v1` | on Node |
+| `/v1/audio/voices` | `src/app/api/v1` | on Node: it asks the dashboard API |
 | Dashboard API | `src/app/api` | on Node |
 | Dashboard pages | `src/app` | stays React, served by Node |
 
@@ -78,7 +80,18 @@ processes on one database need. Without them nothing changes in Node.
   which keeps the database in its memory;
 - everything while request logging to files or pxpipe is on;
 - requests the access check refuses, so that the refusal is always Node's own;
-- `/responses` without `/v1`, `/v1/api/chat`, `/v1beta/*`, `OPTIONS` and `HEAD`.
+- `/responses` and `/systemone` without `/v1`, which no access check covers, and
+  `HEAD`;
+- bodies that make the JS code stumble (`null`, a number for a list), because its
+  error texts name variables of the minified build;
+- recordings and videos of more than 100 MB or of unknown size.
+
+Besides chat, these stay there as well: speech with `edge-tts`, `google-tts`
+(unofficial addresses, asked as a browser would) and `local-device`; speech with
+Polly and self-hosted servers, which Node only refuses; transcription through
+Codex and Gemini Live; images through Codex and Antigravity; search through
+Antigravity; embeddings through GitHub; videos through Vertex. Each file in
+`crates/gateway/src/kinds/` says so in its `is_in_node`.
 
 ### Providers that stay on Node
 
@@ -95,6 +108,8 @@ Towards clients:
 - An event stream that answers a non-streamed request and is cut in the middle
   becomes a 502 and the next account is tried. In Node the route crashes: an
   empty 500, or "Invalid JSON body" for Responses clients.
+- The same goes for a web page (`/v1/web/fetch` with Jina) that is cut: Node's
+  route crashes, the gateway answers 502.
 - When a stream ends before its start, or its client leaves, the "running"
   counter goes down at once. Node leaves that to a timer of a minute.
 - An offer to switch to HTTP/2 without TLS is answered over HTTP/1.1.
@@ -115,8 +130,14 @@ Towards providers:
 - When the outbound proxy setting is switched off, the gateway goes back to the
   proxy variables of its own environment.
 - The model list of an Anthropic-compatible provider whose base URL ends in
-  `/messages` is asked for at the right address, and redirects of such lists are
-  followed on the same host only.
+  `/messages` is asked for at the right address.
+- Requests to an address the user or a client gave (model lists of compatible
+  providers, `provider_options.baseUrl` of a search) may not lead into the user's
+  own network. The gateway checks this again for every redirect; Node's
+  `guardedFetch` follows a redirect wherever it leads, and never ends when the
+  answer has more than about 64 KB.
+- Cloudflare gets a real form for its Flux 2 image models. Node sends the text
+  `[object FormData]`: the `FormData` of Next is unknown to its `fetch`.
 
 In the log:
 
@@ -141,9 +162,13 @@ REC_OUT=/tmp/rec npx vitest run --config rust/parity/record.vitest.config.mjs   
 # 2. database: the same random operations on two copies
 ./parity/scenario.sh 800 1 2 3
 
-# 3. whole requests: about 2,800 against a made-up provider, first to Node, then to
+# 3. whole requests: about 4,200 against a made-up provider, first to Node, then to
 #    the gateway; compares answers, provider calls, accounts, usage, records, log
 ./parity/e2e.sh ../.next/standalone "" 24
+#    or some of them, with another program than the release build
+GATEWAY=target/debug/vansrouter ./parity/e2e.sh ../.next/standalone '^search/' 12
+#    texts of JSON errors, which end up in some answers
+node parity/json.mjs > /tmp/json.jsonl && target/release/replay /tmp/json.jsonl
 #    starting, stopping, crashes, clients that leave, dashboard answers
 node parity/e2e/life.mjs --node ../.next/standalone --gateway target/release/vansrouter --work /tmp/life
 ```
@@ -154,4 +179,5 @@ impossible input only. `parity/e2e/compare.mjs` lists the differences of an
 earlier run and holds the ones that are expected, with their reasons. The runs
 have no network, so nothing reaches a real provider.
 `E2E_LOG=DEBUG` compares the detailed log as well; `FULL=1` adds the slow
-combinations of provider error and format that differ only in their waiting.
+combinations of provider error and format that differ only in their waiting;
+`KEEP=1` keeps equal results too.

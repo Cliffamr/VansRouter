@@ -14,6 +14,8 @@ const PROGRAMS = {
   // Coqui and Tortoise
   5002: sound,
   5000: sound,
+  // SearXNG
+  8888: ({ url, ...e }) => json({ results: [{ title: url, url: "https://www.contoh.example/?a", content: JSON.stringify(e), engines: ["a", "b"], publishedDate: null, img_src: "i.png" }, { title: "Dua", snippet: "x", engine: "c", published_date: "2026-01-02", thumbnail: "t.png" }, { category: "umum" }] }),
 };
 for (const [port, answer] of Object.entries(PROGRAMS)) {
   http.createServer(async (req, res) => {

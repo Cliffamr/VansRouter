@@ -208,7 +208,7 @@ export async function startMock({ hosts = [], dir }) {
     try { body = JSON.parse(raw); } catch { body = raw || null; }
     const url = new URL(req.url, "http://x");
     const h = req.headers;
-    const key = (h.authorization || "").replace(/^\S+ /, "") || ["x-api-key", "x-goog-api-key", "api-key", "x-key", "xi-api-key"].map((n) => h[n]).find(Boolean) || url.searchParams.get("key") || "";
+    const key = (h.authorization || "").replace(/^\S+ /, "") || ["x-api-key", "x-goog-api-key", "api-key", "x-key", "xi-api-key", "x-subscription-token"].map((n) => h[n]).find(Boolean) || url.searchParams.get("key") || url.searchParams.get("api_key") || "";
     const host = secure ? h.host : "mock";
     const call = { method: req.method, host, url: req.url, headers: { ...h }, body };
     calls.push(call);
@@ -246,6 +246,7 @@ export async function startMock({ hosts = [], dir }) {
     if (script === "nobody") return send(res, 503, "", {});
     if (script === "reset0") return req.socket.destroy();
     if (script === "slowhead") await wait(300);
+    if (script === "silent") await wait(20_000);
     if (script === "badjson") return send(res, 200, '{"id":"x","choices":[{"mess', { "content-type": "application/json" });
     if (script === "sseerr" || script === "sseerrlate") {
       const all = format.stream(SAYS.ok, model);
@@ -253,7 +254,14 @@ export async function startMock({ hosts = [], dir }) {
       return stream(res, name, script === "sseerr" ? [e] : [...all.slice(0, 5), e], head);
     }
     if (special?.events) return stream(res, name, special.events, { ...head, "content-type": special.type || "text/event-stream" });
+    if (special?.bytes && script === "reset") {
+      res.writeHead(200, { "content-type": special.type, "content-length": special.bytes.length });
+      res.write(special.bytes.subarray(0, special.bytes.length / 2));
+      await wait(20);
+      return req.socket.destroy();
+    }
     if (special?.bytes) return send(res, special.status || 200, special.bytes, { ...head, "content-type": special.type });
+    if (special?.headers) return send(res, special.status, special.json, { ...head, ...special.headers });
     const says = SAYS[script] || SAYS.ok;
     const asStream = special ? false : script === "jsonforstream" ? false : /^sseforjson/.test(script) ? true : streamed;
     if (!asStream) {
@@ -312,7 +320,8 @@ export async function startMock({ hosts = [], dir }) {
     secure.on("error", () => {});
     inner.emit("connection", secure);
   });
-  await new Promise((r) => server.listen(0, "127.0.0.1", r));
+  // Without a network, the mock also stands in for servers on the internet.
+  await new Promise((r) => server.listen(0, process.env.ALONE ? "0.0.0.0" : "127.0.0.1", r));
   return {
     port: server.address().port,
     ca: cert.ca,

@@ -1,8 +1,9 @@
 //! Port of `translator/concerns/{prefetch,image}.js`: pictures given as links
 //! are fetched for providers that only take them inline.
 
-use crate::http::{Http, Pinned};
-use std::net::{IpAddr, SocketAddr};
+use crate::http::{Failed, Headers, Http, Pinned};
+use bytes::Bytes;
+use std::net::{IpAddr, Ipv4Addr, SocketAddr};
 use std::time::Duration;
 use vr_core::js::{self, J, JMut, Value};
 use vr_core::jsre;
@@ -38,17 +39,56 @@ async fn address_of(url: &url::Url, refused: fn(IpAddr) -> bool) -> Option<Socke
     let all: Vec<SocketAddr> = tokio::net::lookup_host((host, url.port_or_known_default()?)).await.ok()?.collect();
     if all.iter().any(|a| refused(a.ip())) { None } else { all.first().copied() }
 }
-/// `assertPublicUrl(url)`: the address of a server on the internet.
-pub async fn public_address(url: &url::Url) -> Option<SocketAddr> {
-    let host = url.host_str()?.to_lowercase();
-    let internal = ["localhost", "ip6-localhost", "ip6-loopback"].contains(&host.as_str())
-        || [".internal", ".local", ".localhost"].iter().any(|s| host.ends_with(s));
-    let plain = matches!(url.scheme(), "http" | "https") && url.username().is_empty() && url.password().is_none();
-    if internal || !plain {
-        return None;
+/// `isBlockedIpv4(host)` and `isBlockedIpv6(host)`
+fn is_internal(ip: &str) -> bool {
+    let ip = ip.trim_matches(['[', ']']).to_lowercase();
+    let v4 = ip.strip_prefix("::ffff:").unwrap_or(&ip).parse::<Ipv4Addr>();
+    match v4.map(|v| v.octets()) {
+        Ok([a, b, ..]) => matches!(a, 0 | 10 | 127 | 224..) || matches!((a, b), (169, 254) | (172, 16..=31) | (192, 168) | (100, 64..=127)),
+        Err(_) => matches!(ip.as_str(), "::" | "::1") || (ip.contains(':') && ["::ffff:", "fe80:", "fc", "fd"].iter().any(|p| ip.starts_with(p))),
     }
-    let refused = |ip: IpAddr| is_private(ip) || matches!(ip.to_canonical(), IpAddr::V4(v4) if v4.octets()[0] >= 224);
-    address_of(url, refused).await
+}
+/// `assertPublicUrl(url)`: the address of a server on the internet, or why this
+/// is none.
+pub async fn public_address(url: &url::Url) -> Result<SocketAddr, &'static str> {
+    let host = url.host_str().unwrap_or("").to_lowercase();
+    if !matches!(url.scheme(), "http" | "https") || !url.username().is_empty() || url.password().is_some_and(|p| !p.is_empty()) {
+        return Err("Blocked URL: unsupported target");
+    }
+    if ["localhost", "ip6-localhost", "ip6-loopback"].contains(&host.as_str()) || [".internal", ".local", ".localhost"].iter().any(|s| host.ends_with(s)) {
+        return Err("Blocked URL: internal host");
+    }
+    if is_internal(&host) {
+        return Err("Blocked URL: private IP");
+    }
+    // Node looks for `[2001:db8::1]` by this name, which is none.
+    let known = if host.starts_with('[') { None } else { tokio::net::lookup_host((host.as_str(), url.port_or_known_default().unwrap_or(0))).await.ok() };
+    let all: Vec<SocketAddr> = known.ok_or("Blocked URL: DNS lookup failed")?.collect();
+    match all.first() {
+        Some(first) if !all.iter().any(|a| is_internal(&a.ip().to_string())) => Ok(*first),
+        _ => Err("Blocked URL: private IP"),
+    }
+}
+/// `guardedFetch(url, …)`: only from servers on the internet, and by no other
+/// way. Unlike Node's it checks the servers a redirect leads to as well.
+pub async fn guarded_fetch(http: &Http, url: &str, mut headers: Headers, mut body: Option<Bytes>) -> Result<reqwest::Response, Failed> {
+    let mut url = url::Url::parse(url).map_err(|_| Failed::new("Invalid URL"))?;
+    for _ in 0..=20 {
+        let address = public_address(&url).await.map_err(Failed::new)?;
+        let answer = http.fetch_pinned(Pinned { url: &url, address, headers: headers.clone(), body: body.clone(), env_proxy: false }).await?;
+        let status = answer.status().as_u16();
+        let Some(place) = answer.headers().get("location").filter(|_| matches!(status, 301..=303 | 307 | 308)) else { return Ok(answer) };
+        let next = place.to_str().ok().and_then(|p| url.join(p).ok()).ok_or_else(|| Failed::new("fetch failed"))?;
+        if body.is_some() && status <= 303 {
+            body = None;
+            headers.retain(|(k, _)| !k.starts_with("content-"));
+        }
+        if next.origin() != url.origin() {
+            headers.retain(|(k, _)| !matches!(k.as_str(), "authorization" | "proxy-authorization" | "cookie"));
+        }
+        url = next;
+    }
+    Err(Failed { message: "fetch failed".into(), cause: Some("redirect count exceeded".into()) })
 }
 fn image_type(b: &[u8]) -> Option<&'static str> {
     if b.starts_with(&[0x89, 0x50, 0x4e, 0x47]) {
@@ -72,7 +112,7 @@ async fn fetch_image(http: &Http, link: &str) -> Option<(&'static str, String)> 
     }
     let address = address_of(&url, is_private).await?;
     let load = async {
-        let mut r = http.fetch_pinned(Pinned { url: &url, address, headers: vec![], redirects: false, env_proxy: true }).await.ok()?;
+        let mut r = http.fetch_pinned(Pinned { url: &url, address, headers: vec![], body: None, env_proxy: true }).await.ok()?;
         if !r.status().is_success() {
             return None;
         }

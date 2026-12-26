@@ -29,6 +29,7 @@ rand = "0.8"
 chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
 chrono-tz = { version = "0.10", default-features = false, features = ["std"] }
 url = "2"
+unicode-normalization = "0.1"
 encoding_rs = "0.8"
 uuid = { version = "1", features = ["v4"] }
 bytes = "1"

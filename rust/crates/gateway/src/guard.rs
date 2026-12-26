@@ -45,10 +45,11 @@ pub fn identify(headers: &mut HeaderMap, peer: IpAddr) {
 }
 
 /// Checks the client's API key when one is required, and remembers it.
-/// `loud`: with a line in the log for a refusal.
-pub fn admit(app: &App, settings: &Value, client: &mut Client, loud: bool) -> Result<(), Reply> {
+/// `trusting`: requests of this gateway's own tools need none. `loud`: with a line
+/// in the log for a refusal.
+pub fn admit(app: &App, settings: &Value, client: &mut Client, trusting: bool, loud: bool) -> Result<(), Reply> {
     client.api_key = auth::api_key(&client.headers).to_owned();
-    if !settings.g("requireApiKey").t() || auth::trusted(&app.data_dir, &client.headers) == Some(true) {
+    if !settings.g("requireApiKey").t() || (trusting && auth::trusted(&app.data_dir, &client.headers) == Some(true)) {
         return Ok(());
     }
     if !client.api_key.is_empty() {
@@ -127,7 +128,9 @@ mod tests {
 
     fn seen(peer: &str, sent: &[(&'static str, &'static str)]) -> (String, bool, bool) {
         let mut h = HeaderMap::new();
-        sent.iter().for_each(|(k, v)| drop(h.append(*k, HeaderValue::from_static(v))));
+        for (k, v) in sent {
+            h.append(*k, HeaderValue::from_static(v));
+        }
         identify(&mut h, peer.parse().unwrap());
         (get(&h, "x-9r-real-ip"), h.contains_key("x-9r-via-proxy"), is_local(&h))
     }

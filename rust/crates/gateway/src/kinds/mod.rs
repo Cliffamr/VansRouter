@@ -2,19 +2,26 @@
 //! on. Port of `src/sse/handlers/*.js`. What they share is here; how each
 //! provider wants to be asked is in the file of its endpoint.
 
+mod chat_search;
 mod embeddings;
+mod exa;
+mod fetch;
 pub mod forms;
 mod images;
+mod search;
 mod speech;
 mod transcribe;
-mod wire;
+pub mod video;
+mod web;
+pub mod wire;
 
 use crate::combo::{self, strategy_of, Target};
 use crate::executor::Upstream;
 use crate::http::{self, Call, Failed, Headers, Route};
 use crate::reply::Reply;
 use crate::state::{blocking, App, Client, Job, Later};
-use crate::{auth, guard, log, models, names, proxy};
+use crate::auth::{self, Wish};
+use crate::{guard, log, media, models, names, proxy};
 use bytes::Bytes;
 use forms::{multipart, Part, Upload};
 use std::future::Future;
@@ -35,6 +42,9 @@ pub enum Kind {
     Image,
     Speech,
     Transcribe,
+    Search,
+    Fetch,
+    Video,
 }
 impl Kind {
     /// What a path below `/v1/` asks for.
@@ -45,6 +55,9 @@ impl Kind {
             "images/generations" => Kind::Image,
             "audio/speech" => Kind::Speech,
             "audio/transcriptions" => Kind::Transcribe,
+            "search" => Kind::Search,
+            "web/fetch" => Kind::Fetch,
+            "videos/generations" | "videos/edits" | "videos/extensions" => Kind::Video,
             _ => return None,
         })
     }
@@ -56,15 +69,22 @@ impl Kind {
             Kind::Image => "IMAGE",
             Kind::Speech => "TTS",
             Kind::Transcribe => "STT",
+            Kind::Search => "SEARCH",
+            Kind::Fetch => "FETCH",
+            Kind::Video => "VIDEO",
         }
     }
     /// Whether the log says why a request was refused and an account left.
     pub fn is_loud(self) -> bool {
-        matches!(self, Kind::Embeddings | Kind::Systemone)
+        matches!(self, Kind::Embeddings | Kind::Systemone) || self.names_provider()
+    }
+    /// Whether requests name a provider in place of a model.
+    fn names_provider(self) -> bool {
+        matches!(self, Kind::Search | Kind::Fetch)
     }
     /// Whether the model may be the name of a combo.
     fn has_combos(self) -> bool {
-        matches!(self, Kind::Image | Kind::Speech)
+        matches!(self, Kind::Image | Kind::Speech) || self.names_provider()
     }
     /// Its name among the things an API key may be used for, and in sentences.
     fn right(self) -> (&'static str, &'static str) {
@@ -74,6 +94,9 @@ impl Kind {
             Kind::Image => ("image", "Image generation"),
             Kind::Speech => ("tts", "TTS"),
             Kind::Transcribe => ("stt", "STT"),
+            Kind::Search => ("webSearch", "Web search"),
+            Kind::Fetch => ("webFetch", "Web fetch"),
+            Kind::Video => ("video", "Video generation"),
         }
     }
     /// Whether the port leaves this model of a provider to Node.
@@ -87,6 +110,9 @@ impl Kind {
                 Kind::Image => keyless() || images::is_in_node(provider),
                 Kind::Speech => speech::is_in_node(provider),
                 Kind::Transcribe => transcribe::is_in_node(db, provider, model),
+                Kind::Search => search::is_in_node(provider),
+                Kind::Fetch => fetch::is_in_node(provider),
+                Kind::Video => video::is_in_node(provider),
             }
     }
 }
@@ -105,22 +131,31 @@ fn is_ours(db: &Db, kind: Kind, provider: &str, model: &str) -> vr_store::Result
 /// Whether to answer this request here instead of passing it on to Node.
 pub fn is_served_here(app: &App, settings: &Value, kind: Kind, body: &Value) -> bool {
     let db = &*app.db;
-    let ours = |name: &str| match names::find(db, name)? {
-        Some((provider, model)) => is_ours(db, kind, &provider, &model),
-        None => Ok(true),
+    let placed = match kind {
+        Kind::Search | Kind::Fetch => web::is_ours(db, settings, kind, body),
+        Kind::Video => video::is_ours(db, body),
+        _ => {
+            let is_text = |k: &str| !body.g(k).t() || body.g(k).is_string();
+            let texts: &[&str] = if kind == Kind::Speech { &["model", "input", "response_format", "language"] } else { &["model"] };
+            let ours = |name: &str| match names::find(db, name)? {
+                Some((provider, model)) => is_ours(db, kind, &provider, &model),
+                None => Ok(true),
+            };
+            Ok(body.is_object() && texts.iter().all(|k| is_text(k))).and_then(|usual| Ok(usual && all_ours(db, settings, kind, body.g("model").s(), ours)?))
+        }
     };
-    let is_text = |k: &str| !body.g(k).t() || body.g(k).is_string();
-    let texts: &[&str] = if kind == Kind::Speech { &["model", "input", "response_format", "language"] } else { &["model"] };
-    if !body.is_object() || !texts.iter().all(|k| is_text(k)) {
-        return false;
-    }
-    let asked = body.g("model").s();
-    let members = if kind.has_combos() { names::members(db, asked) } else { Ok(None) };
-    let placed = members.and_then(|combo| match combo {
+    placed.unwrap_or(false)
+}
+/// Whether all models behind a name are `ours`.
+fn all_ours(db: &Db, settings: &Value, kind: Kind, asked: &str, ours: impl Fn(&str) -> vr_store::Result<bool>) -> vr_store::Result<bool> {
+    match members(db, kind, asked)? {
         Some(list) => Ok(strategy_of(settings, asked) != "smart" && list.iter().all(|m| m.nes().is_some_and(|m| ours(m).unwrap_or(false)))),
         None => ours(asked),
-    });
-    placed.unwrap_or(false)
+    }
+}
+/// The models of a combo, if this is one.
+fn members(db: &Db, kind: Kind, asked: &str) -> vr_store::Result<Option<Vec<Value>>> {
+    if !kind.has_combos() || (kind.names_provider() && asked.contains('/')) { Ok(None) } else { names::members(db, asked) }
 }
 
 /// `file` is what came along with a form.
@@ -131,6 +166,8 @@ pub async fn handle(app: Arc<App>, settings: Arc<Value>, client: Client, kind: K
         Kind::Image => images::handle(job, body).await,
         Kind::Speech => speech::handle(job, body).await,
         Kind::Transcribe => transcribe::handle(job, body, file).await,
+        Kind::Search | Kind::Fetch => web::handle(job, kind, body).await,
+        Kind::Video => video::handle(job, body, file).await,
     }
 }
 
@@ -139,16 +176,31 @@ pub async fn handle(app: Arc<App>, settings: Arc<Value>, client: Client, kind: K
 fn error(status: u16, text: &str) -> Reply {
     Reply::error(status, text, &vec![])
 }
+/// Lines at the start of a request.
+fn announce(job: &Job, asked: &str) {
+    log::request(&format!("POST {} | {asked}", job.client.path));
+    log::debug("AUTH", || match auth::api_key(&job.client.headers) {
+        "" => "No API key provided (local mode)".into(),
+        key => format!("API Key: {}", log::mask_key(key)),
+    });
+}
+fn admit_key(job: &mut Job, kind: Kind) -> Result<(), Reply> {
+    let (app, settings) = (job.app.clone(), job.settings.clone());
+    guard::admit(&app, &settings, &mut job.client, kind != Kind::Fetch, kind.is_loud())
+}
 /// The API key, the name of a model, the right to use this endpoint.
 fn admit(job: &mut Job, kind: Kind, asked: &Value) -> Result<(), Reply> {
-    let (app, settings) = (job.app.clone(), job.settings.clone());
-    guard::admit(&app, &settings, &mut job.client, kind.is_loud())?;
-    if !asked.t() {
+    admit_key(job, kind)?;
+    if asked.nes().is_none() {
+        let (what, text) = if kind.names_provider() { ("provider/model", "Missing required field: provider (or model)") } else { ("model", "Missing model") };
         if kind.is_loud() {
-            log::warn(kind.tag(), "Missing model");
+            log::warn(kind.tag(), format!("Missing {what}"));
         }
-        return Err(error(400, "Missing model"));
+        return Err(error(400, text));
     }
+    admit_kind(job, kind)
+}
+fn admit_kind(job: &Job, kind: Kind) -> Result<(), Reply> {
     let (right, name) = kind.right();
     if auth::kind_allowed(&job.client.key, right) {
         return Ok(());
@@ -219,11 +271,12 @@ async fn over_models(job: Job, kind: Kind, body: Value, asked: &str) -> Reply {
             match kind {
                 Kind::Image => images::one(&job, &body, &name).await,
                 Kind::Speech => speech::one(&job, &body, &name).await,
+                Kind::Search | Kind::Fetch => web::one(&job, kind, &body, &name).await,
                 _ => unreachable!("no combos for {kind:?}"),
             }
         })
     };
-    let Some(members) = blocking(|| names::members(&job.app.db, asked)).ok().flatten() else {
+    let Some(members) = blocking(|| members(&job.app.db, kind, asked)).ok().flatten() else {
         return one(body, asked.to_owned(), Target::default()).await;
     };
     if !auth::combo_allowed(&job.client.key, asked) {
@@ -231,7 +284,8 @@ async fn over_models(job: Job, kind: Kind, body: Value, asked: &str) -> Reply {
     }
     let name = asked.strip_prefix("combo/").unwrap_or(asked);
     let (strategy, sticky) = (strategy_of(&job.settings, name), js::opt_to_string(job.settings.opt("comboStickyRoundRobinLimit")));
-    log::info(kind.tag(), format!("Combo \"{name}\" with {} models (strategy: {strategy}, sticky: {sticky})", members.len()));
+    let what = if kind.names_provider() { "providers" } else { "models" };
+    log::info(kind.tag(), format!("Combo \"{name}\" with {} {what} (strategy: {strategy}, sticky: {sticky})", members.len()));
     let list: Vec<String> = members.iter().map(|m| m.s().to_owned()).collect();
     combo::run(&job, &body, &list, name, &one).await
 }
@@ -243,6 +297,7 @@ struct Order<'a> {
     job: &'a Job,
     kind: Kind,
     provider: &'a str,
+    /// Empty when only the provider is known.
     model: &'a str,
 }
 /// What there is to do for it, with one account.
@@ -252,49 +307,75 @@ trait Work: Sync {
 /// Why an account did not serve a request.
 struct Fault {
     status: u16,
-    message: String,
+    /// A text, but some providers answer with an object in its place.
+    message: Value,
+}
+fn fault(status: u16, message: impl Into<String>) -> Fault {
+    Fault { status, message: message.into().into() }
 }
 impl Fault {
     fn reply(self) -> Reply {
-        error(self.status, &self.message)
+        let mut body = vr_engine::error::body(self.status, self.message.s());
+        if self.message.t() && let Some(e) = body.gm("error") {
+            e.set("message", self.message);
+        }
+        Reply::json(self.status, &body)
     }
-}
-fn fault(status: u16, message: impl Into<String>) -> Fault {
-    Fault { status, message: message.into() }
 }
 
 impl Order<'_> {
+    /// Its name in messages.
+    fn name(&self) -> String {
+        match self.kind {
+            Kind::Search | Kind::Fetch => self.provider.to_owned(),
+            Kind::Video if self.model.is_empty() => format!("{}/video", self.provider),
+            _ => format!("{}/{}", self.provider, self.model),
+        }
+    }
+    /// An account of the provider, and whose account it is.
+    async fn account(&self, exclude: &[String], lock: &str) -> Result<(Value, &str), String> {
+        let app = &*self.job.app;
+        let wish = if matches!(self.kind, Kind::Image | Kind::Video) { Wish::of(&self.job.client) } else { Wish::Any };
+        let find = async |provider: &str| {
+            let _turn = app.turns.of(tables::resolve_provider_id(provider)).await;
+            blocking(|| auth::credentials(&app.db, &app.proxies, provider, exclude, lock, wish))
+        };
+        let own = find(self.provider).await?;
+        let Some(other) = search::borrows_from(self.kind, self.provider).filter(|_| !own.t()) else { return Ok((own, self.provider)) };
+        let account = find(other).await?;
+        if account.t() {
+            log::info("AUTH", format!("\x1b[32m{} reusing {other} credentials\x1b[0m", self.provider));
+        }
+        Ok((account, other))
+    }
     /// Tries one account after the other.
     async fn serve(&self, work: &impl Work) -> Reply {
-        let (app, provider, tag, loud) = (&*self.job.app, self.provider, self.kind.tag(), self.kind.is_loud());
-        let name = format!("{provider}/{}", self.model);
-        let breaker = matches!(self.kind, Kind::Embeddings | Kind::Systemone);
+        let (app, provider, kind, tag, loud) = (&*self.job.app, self.provider, self.kind, self.kind.tag(), self.kind.is_loud());
+        let name = self.name();
+        // What an account is locked for after a failure.
+        let place = if kind == Kind::Search { format!("websearch:{provider}") } else { self.model.to_owned() };
+        let breaker = matches!(kind, Kind::Embeddings | Kind::Systemone);
         let guarded = breaker && on_by_default(&self.job.settings, "circuitBreakerEnabled");
         if guarded && let Some(refusal) = app.cut_off(provider, &name, &format!("— short-circuiting {}", tag.to_lowercase())) {
             return refusal;
         }
-        let preferred = Some(self.job.client.header("x-connection-id")).filter(|id| self.kind == Kind::Image && !id.is_empty());
         let mut exclude: Vec<String> = vec![];
         let mut last: Option<Fault> = None;
         loop {
-            let account = {
-                let _turn = app.turns.of(tables::resolve_provider_id(provider)).await;
-                blocking(|| auth::credentials(&app.db, &app.proxies, provider, &exclude, self.model, preferred))
-            };
-            let account = match account {
-                Ok(a) => a,
+            let (account, owner) = match self.account(&exclude, &place).await {
+                Ok(found) => found,
                 Err(e) => {
                     log::error("AUTH", format!("database: {e}"));
                     return error(500, &e);
                 }
             };
             if account.g("allRateLimited").t() {
-                let (status, text) = last.as_ref().map_or((None, ""), |f| (Some(f.status), f.message.as_str()));
-                return Reply::limited(if loud { tag } else { "" }, &name, &account, status, text, &vec![]);
+                let (status, text) = last.as_ref().map_or((None, String::new()), |f| (Some(f.status), if f.message.t() { js::to_string(&f.message) } else { String::new() }));
+                return Reply::limited(if loud { tag } else { "" }, &name, &account, status, &text, &vec![]);
             }
             if !account.t() {
-                let Some(f) = last else {
-                    if self.kind == Kind::Speech && provider == "ollama-local" {
+                let Some(mut f) = last else {
+                    if kind == Kind::Speech && provider == "ollama-local" {
                         // Runs on the user's own computer, without a key.
                         return work.ask(self, &NULL).await.unwrap_or_else(Fault::reply);
                     }
@@ -307,10 +388,13 @@ impl Order<'_> {
                 if loud {
                     log::warn(tag, log::with("No more accounts available", &obj! { "provider": provider }));
                 }
-                return error(f.status, if f.message.is_empty() { "All accounts unavailable" } else { &f.message });
+                if !f.message.t() {
+                    f.message = "All accounts unavailable".into();
+                }
+                return f.reply();
             }
             let (id, who) = (account.g("connectionId").s().to_owned(), account.g("connectionName").s());
-            if self.kind != Kind::Image {
+            if !matches!(kind, Kind::Image | Kind::Video) {
                 log::info("AUTH", format!("\x1b[32mUsing {provider} account: {who}\x1b[0m"));
             }
             let bucket = if guarded { proxy::hash(account.g("providerSpecificData")) } else { String::new() };
@@ -323,7 +407,7 @@ impl Order<'_> {
             let f = match work.ask(self, &account).await {
                 Ok(reply) => {
                     // Speech leaves an account the way it is.
-                    let known = matches!(self.kind, Kind::Speech | Kind::Transcribe);
+                    let known = matches!(kind, Kind::Speech | Kind::Transcribe);
                     if !known && let Err(e) = blocking(|| auth::clear_error(&app.db, &id, &account, self.model)) {
                         log::error("AUTH", format!("database: {e}"));
                     }
@@ -331,17 +415,22 @@ impl Order<'_> {
                 }
                 Err(f) => f,
             };
+            let refuse = |f: Fault| if kind == Kind::Search { search::refusal(f) } else { f.reply() };
+            if kind == Kind::Search && matches!(f.status, 400 | 422) {
+                return refuse(f);
+            }
             let lock = guarded || !breaker;
-            let marked = blocking(|| auth::mark_unavailable(&app.db, &id, f.status, &f.message, provider, self.model, lock));
+            let marked = blocking(|| auth::mark_unavailable(&app.db, &id, f.status, &f.message, owner, &place, lock));
             let next = marked.unwrap_or_else(|e| {
                 log::error("AUTH", format!("database: {e}"));
                 false
             });
             if guarded {
-                app.failed(provider, f.status, &f.message, &id, &bucket);
+                app.failed(provider, f.status, f.message.s(), &id, &bucket);
             }
-            if !next {
-                return f.reply();
+            // A video may have been started all the same.
+            if !next || (kind == Kind::Video && !matches!(f.status, 401 | 403 | 429)) {
+                return refuse(f);
             }
             if loud {
                 log::warn("AUTH", format!("Account {who} unavailable ({}), trying fallback", f.status));
@@ -359,11 +448,4 @@ impl Order<'_> {
             "apiKey": js::or(&key.into(), &NULL).clone(), "endpoint": self.job.client.path.as_str(), "tokens": tokens, "status": "success",
         });
     }
-}
-
-/// A field of the address, `""` when it is missing.
-fn query(client: &Client, name: &str) -> String {
-    let address = url::Url::parse(&format!("http://x{}", client.target)).ok();
-    let found = address.as_ref().and_then(|u| u.query_pairs().find(|(k, _)| k == name));
-    found.map_or(String::new(), |(_, v)| v.into_owned())
 }

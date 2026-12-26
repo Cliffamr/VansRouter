@@ -40,6 +40,9 @@ pub struct Detail {
 fn some(s: &str) -> Value {
     if s.is_empty() { Value::Null } else { s.into() }
 }
+fn named(s: &str) -> &str {
+    if s.is_empty() { "unknown" } else { s }
+}
 fn no_tokens() -> Value {
     obj! { "prompt_tokens": 0, "completion_tokens": 0 }
 }
@@ -74,14 +77,14 @@ impl Trace {
     }
     /// The stream controller's line.
     pub fn stream_line(&self, status: &str) {
-        log::stream(&format!("{} | {} | {}ms | {status}", self.provider.to_uppercase(), self.model, self.elapsed()));
+        log::stream(&format!("{} | {} | {}ms | {status}", self.provider.to_uppercase(), named(&self.model), self.elapsed()));
     }
 
     /// `saveRequestDetail(buildRequestDetail(…))`
     pub fn detail(&self, d: Detail) {
         let (body, sent, stream, cut) = (self.body.clone(), self.sent.clone(), self.stream, self.cut.clone());
         let mut base = obj! {
-            "provider": some(&self.provider), "model": some(&self.model), "connectionId": some(&self.connection),
+            "provider": named(&self.provider), "model": named(&self.model), "connectionId": some(&self.connection),
             "apiKey": some(&self.api_key), "apiKeyName": some(&self.key_name), "timestamp": js::iso_now(),
             "latency": obj! { "ttft": d.first_byte_ms, "total": self.elapsed() },
             "tokens": if d.tokens.t() { d.tokens } else { no_tokens() },
@@ -135,7 +138,7 @@ impl Trace {
         let known = if known.t() { known } else { obj! { "prompt_tokens": input, "completion_tokens": output } };
         let opt = |s: &str| (!s.is_empty()).then(|| Value::from(s));
         self.live.save_usage(obj! {
-            "provider": self.provider.as_str(), "model": self.model.as_str(), "tokens": known,
+            "provider": named(&self.provider), "model": named(&self.model), "tokens": known,
             "connectionId": js::M(opt(&self.connection)), "apiKey": js::M(opt(&self.api_key)), "endpoint": some(&self.endpoint),
         });
     }

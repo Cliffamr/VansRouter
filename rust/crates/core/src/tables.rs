@@ -516,6 +516,11 @@ pub fn ui_provider(name: &str) -> &'static Value {
 pub fn resolve_provider_id(name: &str) -> &str {
     ui_provider(name).g("id").nes().unwrap_or(name)
 }
+/// `ALIAS_TO_ID[alias] || alias` of `shared/constants/providers.js`
+pub fn id_of_alias(alias: &str) -> &str {
+    let named = |e: &&&'static Value| ui_alias(e) == Some(alias) || e.g("aliases").arr().iter().any(|a| a == alias);
+    ui_providers().iter().rev().find(named).map_or(alias, |e| e.g("id").s())
+}
 /// The provider behind the first part of a listed model id
 /// (`ALIAS_TO_PROVIDER_ID` of `allowedModels.js`).
 pub fn provider_of_alias(alias: &str) -> &str {

@@ -47,8 +47,26 @@ fn used_at(c: &Value) -> f64 {
     js::date_value(c.g("lastUsedAt")).map_or(f64::NAN, |t| t as f64)
 }
 
+/// Which account a request wants.
+#[derive(Clone, Copy)]
+pub enum Wish<'a> {
+    Any,
+    /// This one if it can be used.
+    Prefer(&'a str),
+    /// This one or none.
+    Only(&'a str),
+}
+impl<'a> Wish<'a> {
+    /// `x-connection-id`
+    pub fn of(client: &'a crate::state::Client) -> Self {
+        match client.header("x-connection-id") {
+            "" => Wish::Any,
+            id => Wish::Prefer(id),
+        }
+    }
+}
 /// `getProviderCredentials`: an account, `{ allRateLimited: true, … }`, or null.
-pub fn credentials(db: &Db, proxies: &Proxies, provider: &str, exclude: &[String], model: &str, preferred: Option<&str>) -> Result<Value> {
+pub fn credentials(db: &Db, proxies: &Proxies, provider: &str, exclude: &[String], model: &str, wish: Wish<'_>) -> Result<Value> {
     let id = resolve_provider_id(provider);
     let all = connections::list(db, Some(id), Some(true))?;
     let settings = settings::get(db)?;
@@ -74,6 +92,9 @@ pub fn credentials(db: &Db, proxies: &Proxies, provider: &str, exclude: &[String
             }
         }
     }
+    if available.is_empty() && matches!(wish, Wish::Only(_)) {
+        return Ok(Value::Null);
+    }
     if available.is_empty() {
         let locked: Vec<&Value> = all.iter().filter(|c| fb::is_model_locked(c, model)).collect();
         let earliest = locked.iter().filter_map(|c| fb::earliest_model_lock(c)).min();
@@ -96,11 +117,16 @@ pub fn credentials(db: &Db, proxies: &Proxies, provider: &str, exclude: &[String
     }
     let own = settings.g("providerStrategies").g(id);
     let strategy = own.g("fallbackStrategy").nes().or(settings.g("fallbackStrategy").nes()).unwrap_or("fill-first");
-    let pinned = preferred.and_then(|p| available.iter().find(|c| c.g("id") == p));
+    let pinned = match wish {
+        Wish::Any => None,
+        Wish::Prefer(id) | Wish::Only(id) => available.iter().find(|c| c.g("id") == id),
+    };
     let chosen: Value = if let Some(c) = pinned {
         let label = c.g("name").nes().or(c.g("email").nes()).unwrap_or("unnamed");
         log::info("AUTH", format!("{provider} | pinned to {} ({label})", js::head(c.g("id").s(), 8)));
         (*c).clone()
+    } else if matches!(wish, Wish::Only(_)) {
+        return Ok(Value::Null);
     } else if strategy == "round-robin" {
         let limit = [own.g("stickyRoundRobinLimit"), settings.g("stickyRoundRobinLimit")];
         let limit = limit.iter().find(|v| v.t()).map_or(3.0, |v| js::to_number(v));
@@ -156,20 +182,19 @@ pub fn credentials(db: &Db, proxies: &Proxies, provider: &str, exclude: &[String
 
 /// `markAccountUnavailable`: locks the account when another one should be tried.
 /// Returns whether that is so. Without `lock` it only tells.
-pub fn mark_unavailable(db: &Db, connection: &str, status: u16, error: &str, provider: &str, model: &str, lock: bool) -> Result<bool> {
+pub fn mark_unavailable(db: &Db, connection: &str, status: u16, error: &Value, provider: &str, model: &str, lock: bool) -> Result<bool> {
     if connection.is_empty() || connection == "noauth" {
         return Ok(false);
     }
-    let text: Value = error.into();
     let id = resolve_provider_id(provider);
     let conn = connections::list(db, Some(provider), None)?.into_iter().find(|c| c.g("id") == connection).unwrap_or_default();
     let level = if conn.g("backoffLevel").t() { js::to_number(conn.g("backoffLevel")) } else { 0.0 };
     let (cooldown, next_level) = if matches!(provider, "a6api" | "a6api-cli") && !matches!(status, 401 | 402 | 404) {
         (3000.0, 0.0)
     } else if status == 429 {
-        (classify429(&text, provider).1, level)
+        (classify429(error, provider).1, level)
     } else {
-        let v = fb::check(status as f64, &text, level, id);
+        let v = fb::check(status as f64, error, level, id);
         if !v.fallback {
             return Ok(false);
         }
@@ -178,7 +203,7 @@ pub fn mark_unavailable(db: &Db, connection: &str, status: u16, error: &str, pro
     if !lock {
         return Ok(true);
     }
-    let reason = js::head(error, 200).into_owned();
+    let reason = error.as_str().map_or("Provider error".into(), |e| js::head(e, 200).into_owned());
     let mut update = fb::model_lock_update(model, cooldown);
     let lock_key = update.as_object().and_then(|o| o.keys().next().cloned()).unwrap_or_default();
     update.set("testStatus", "unavailable");

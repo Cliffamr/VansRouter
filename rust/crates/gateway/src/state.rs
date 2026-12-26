@@ -104,6 +104,12 @@ impl Client {
     pub fn user_agent(&self) -> &str {
         self.header("user-agent")
     }
+    /// A field of the address, `""` when it is missing.
+    pub fn query(&self, name: &str) -> String {
+        let query = self.target.split_once('?').map_or("", |(_, q)| q);
+        let found = url::form_urlencoded::parse(query.as_bytes()).find(|(k, _)| k == name);
+        found.map_or(String::new(), |(_, v)| v.into_owned())
+    }
 }
 
 /// One request, and what it may use.

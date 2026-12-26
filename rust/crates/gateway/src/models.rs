@@ -4,7 +4,7 @@
 //! A few providers are asked for their models with their own sign-in. That
 //! code is in Node, so a list that needs it comes from there.
 
-use crate::http::{Call, Headers, Http, Pinned, Route};
+use crate::http::{Call, Headers, Http, Route};
 use crate::reply::Reply;
 use crate::state::{blocking, App};
 use crate::{auth, log, media};
@@ -69,7 +69,7 @@ impl Entry {
 // ── provider facts ──────────────────────────────────────────────────────────
 
 /// A field of the dashboard's provider entry.
-fn field(entry: &'static Value, key: &str) -> &'static Value {
+pub fn field(entry: &'static Value, key: &str) -> &'static Value {
     entry.opt(key).unwrap_or_else(|| entry.g("media").g(key))
 }
 fn serves(entry: &'static Value, kind: &str) -> bool {
@@ -83,7 +83,7 @@ fn matches_kinds(provider: &str, kinds: &[&str]) -> bool {
     if own.is_empty() { has(kinds, LLM) } else { own.iter().any(|k| has(kinds, k.s())) }
 }
 /// `AI_PROVIDERS[id]`
-fn ui_entry(id: &str) -> &'static Value {
+pub fn ui_entry(id: &str) -> &'static Value {
     let e = tables::ui_provider(id);
     if e.g("id") == id { e } else { tables::ui_providers().iter().find(|e| e.g("id") == id).copied().unwrap_or(&NULL) }
 }
@@ -296,9 +296,7 @@ impl Models {
             headers.push(("anthropic-version".into(), "2023-06-01".into()));
         }
         let load = async {
-            let url = url::Url::parse(&url).ok()?;
-            let address = media::public_address(&url).await?;
-            let r = http.fetch_pinned(Pinned { url: &url, address, headers, redirects: true, env_proxy: false }).await.ok()?;
+            let r = media::guarded_fetch(http, &url, headers, None).await.ok()?;
             if !r.status().is_success() {
                 return Some(None);
             }

@@ -2,6 +2,7 @@
 
 use crate::http::{self, Call, Failed, Headers, Http, Route};
 use crate::log;
+use crate::reply::Chunks;
 use bytes::Bytes;
 use std::collections::VecDeque;
 use std::sync::Arc;
@@ -508,6 +509,16 @@ impl Upstream {
             self.rest = None;
         }
         self.broken.clone().map_or(Ok(None), Err)
+    }
+    /// The body on its way to somebody else.
+    pub fn stream(self) -> Chunks {
+        Box::pin(futures_util::stream::unfold(Some(self), |up| async move {
+            let mut up = up?;
+            match up.chunk().await {
+                Ok(chunk) => chunk.map(|c| (Ok(c), Some(up))),
+                Err(e) => Some((Err(e), None)),
+            }
+        }))
     }
     pub async fn bytes(&mut self) -> Result<Vec<u8>, Failed> {
         let mut out = Vec::new();

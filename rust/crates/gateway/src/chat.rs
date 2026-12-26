@@ -26,7 +26,7 @@ const MAX_WAIT_MS: i64 = 30_000;
 
 /// Whether this program talks to the provider, with the accounts it has now.
 /// Accounts that need a token refresh are served by Node.
-fn is_ours(db: &Db, provider: &str) -> Result<bool> {
+pub fn is_ours(db: &Db, provider: &str) -> Result<bool> {
     if !executor::is_native(provider) || tables::registry_entry(provider).g("noAuth").t() {
         return Ok(false);
     }
@@ -99,7 +99,7 @@ pub async fn handle(app: Arc<App>, settings: Arc<Value>, mut client: Client, mut
             "No API key provided (local mode)".into()
         }
     });
-    if let Err(refusal) = guard::admit(&app, &settings, &mut client, true) {
+    if let Err(refusal) = guard::admit(&app, &settings, &mut client, true, true) {
         return refusal;
     }
     if !auth::kind_allowed(&client.key, "llm") {
@@ -203,7 +203,7 @@ async fn attempts(job: &Job, body: Arc<Value>, to: Route<'_>, target: Target) ->
     let Route { provider, model, name, accounts, guarded } = to;
     let cancel = target.cancel.as_ref().unwrap_or(&client.gone);
     let limit = if accounts > 0 { accounts.min(6) } else { 6 };
-    let preferred = Some(client.header("x-connection-id")).filter(|p| !p.is_empty());
+    let wish = auth::Wish::of(client);
     let mut exclude: Vec<String> = vec![];
     let (mut last_error, mut last_status, mut last_headers, mut last_id) = (String::new(), None::<u16>, none(), String::new());
     let (mut tries, mut early_ends, mut waits) = (0, 0, 0);
@@ -220,7 +220,7 @@ async fn attempts(job: &Job, body: Arc<Value>, to: Route<'_>, target: Target) ->
         }
         let picked = {
             let _turn = app.turns.of(tables::resolve_provider_id(provider)).await;
-            blocking(|| auth::credentials(&app.db, &app.proxies, provider, &exclude, model, preferred))
+            blocking(|| auth::credentials(&app.db, &app.proxies, provider, &exclude, model, wish))
         };
         let credentials = match picked {
             Ok(c) => c,
@@ -309,7 +309,7 @@ async fn attempts(job: &Job, body: Arc<Value>, to: Route<'_>, target: Target) ->
                 Err(e) => log::error("AUTH", format!("Failed to lock model on daily quota exhaustion: {e}")),
             }
         }
-        let marked = blocking(|| auth::mark_unavailable(&app.db, &id, status, &message, provider, model, true));
+        let marked = blocking(|| auth::mark_unavailable(&app.db, &id, status, &message.as_str().into(), provider, model, true));
         let next = marked.unwrap_or_else(|e| {
             log::error("AUTH", format!("database: {e}"));
             false
