@@ -273,6 +273,12 @@ impl Models {
         ids
     }
 
+    /// The models of providers that need no account, as those tell anyone.
+    pub async fn open(&self, http: &Http) -> Vec<(&'static Value, Vec<String>)> {
+        let open = tables::ui_providers().iter().filter(|p| p.g("noAuth").t() && field(p, "modelsFetcher").t());
+        join_all(open.map(|p| async { (*p, self.catalog(http, p.g("id").s(), p).await) })).await
+    }
+
     /// `fetchCompatibleModelIds(connection)`
     async fn compatible(&self, http: &Http, c: &Value) -> Vec<String> {
         let (provider, api_key) = (c.g("provider").s(), c.g("apiKey").s());

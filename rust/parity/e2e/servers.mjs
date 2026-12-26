@@ -2,6 +2,7 @@
 import { spawn } from "node:child_process";
 import http from "node:http";
 import path from "node:path";
+import { session } from "./dashboard.mjs";
 
 export const arg = (name, fallback) => { const i = process.argv.indexOf(`--${name}`); return i < 0 ? fallback : process.argv[i + 1]; };
 export const wait = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -25,8 +26,9 @@ export function call(port, step) {
   return new Promise((resolve) => {
     const body = step.form ? form(step.form) : step.raw ?? (step.body === undefined ? undefined : JSON.stringify(step.body));
     const type = step.form ? `multipart/form-data; boundary=${MARK}` : "application/json";
-    const headers = { ...(body === undefined ? {} : { "content-type": type, "content-length": Buffer.byteLength(body) }), ...step.headers };
-    const req = http.request({ host: "127.0.0.1", port, method: step.method, path: step.path, headers, agent: false }, (res) => {
+    const headers = { ...(body === undefined ? {} : { "content-type": type, ...(step.chunked ? { "transfer-encoding": "chunked" } : { "content-length": Buffer.byteLength(body) }) }), ...step.headers };
+    const target = step.query ? `${step.path}?${new URLSearchParams(step.query)}` : step.path;
+    const req = http.request({ host: "127.0.0.1", port, method: step.method, path: target, headers, agent: false }, (res) => {
       const chunks = [];
       const end = (how) => resolve({ status: res.statusCode, headers: res.headers, body: Buffer.concat(chunks).toString(TEXTS.test(res.headers["content-type"] || "") ? "utf8" : "base64"), how });
       res.on("data", (c) => chunks.push(c)).on("end", () => end("end")).on("error", () => end("cut")).on("aborted", () => end("cut"));
@@ -37,8 +39,9 @@ export function call(port, step) {
     req.end(body);
   });
 }
+/** A call of the test itself, as somebody who signed in. */
 export const api = async (port, method, p, body) => {
-  const r = await call(port, { method, path: p, headers: {}, body });
+  const r = await call(port, { method, path: p, headers: { cookie: `auth_token=${session()}` }, body });
   return { status: r.status, json: (() => { try { return JSON.parse(r.body); } catch { return null; } })() };
 };
 

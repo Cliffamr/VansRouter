@@ -1,6 +1,7 @@
 // What counts as the same when Node and the gateway play the same case.
 //   node compare.mjs <work dir> [regex for case names] [regex for kinds] [max]
 // lists the differences of an earlier run, equal ones together.
+import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 
@@ -26,14 +27,27 @@ function plain(value) {
     .replace(/((?:response_time|upstream_latency)_ms\\":)\d+/g, "$1<n>")
     .replace(/\b\d+(\.\d+)?m?s\b/g, "<n>s").replace(/\bms=\d+/g, "ms=<n>")
     .replace(/127\.0\.0\.1:\d+/g, "127.0.0.1:<port>")
-    .replace(/-{4}formdata-[\w-]+/g, "<boundary>");
+    .replace(/-{4}formdata-[\w-]+/g, "<boundary>")
+    .replace(/\bsk-([0-9a-f]{16})-([0-9a-z]{6})-([0-9a-f]{8})\b/g, (m, machine, id, sum) => (sum === sumOf(machine + id) ? `sk-${machine}-<id>` : m));
+}
+/** The last part of an API key (`generateCrc`). */
+const sumOf = (s) => crypto.createHmac("sha256", "e2e-key-secret").update(s).digest("hex").slice(0, 8);
+/** The chart of the last 24 hours names each by the clock at which it begins. */
+const CLOCK = new Intl.DateTimeFormat("en-US", { timeZone: "Asia/Jakarta", hour: "2-digit", minute: "2-digit", hour12: false });
+function unclocked(answer) {
+  const hours = /^\[\{"label":"\d\d:\d\d"/.test(answer.body) ? JSON.parse(answer.body) : [];
+  // The clock may move on between the answer and here.
+  const now = [0, 60e3].find((ms) => hours.length && hours.every((h, i) => h.label === CLOCK.format(answer.at - ms - (24 - i) * 3600e3)));
+  return now === undefined ? answer.body : JSON.stringify(hours.map((h, i) => ({ ...h, label: `${24 - i} h ago` })));
 }
 // Lines that differ on purpose: the gateway does not wait three seconds for a
 // token refresh that cannot work, and it ends the pending counter of a stream
 // that closed before its start, which Node leaves to a timer. The identity
 // headers of Claude Code matter to Node only.
-// Next says so when it cannot pass on an answer that was cut.
-const KNOWN = /\[TOKEN_REFRESH\]|\[PENDING\] END \(ERROR\)|\[ClaudeHeaders\]|failed to pipe response/;
+// Next says so when it cannot pass on an answer that was cut. A circuit breaker
+// opens after five failures in 30 s; if after fewer, it still counts those of the
+// cases before, and how many fall into that time depends on the speed.
+const KNOWN = /\[TOKEN_REFRESH\]|\[PENDING\] END \(ERROR\)|\[ClaudeHeaders\]|failed to pipe response|circuit breaker opened after [1-4] failures/;
 const line = (l) => l.replace(/( ct=\S+.* cl=)(\d+|\?)$/, "$1<n>").replace(/(SSE→JSON failed: TypeError: terminated).*/, "$1").replace(/\[(\[ProviderFailure\] .*)\] undefined$/, "$1").replace(/(Failed to parse JSON from \S+:) (?!terminated|Unexpected end of JSON input).*/, "$1 <why>");
 /** Requests that run side by side finish in any order. */
 const ordered = (list) => {
@@ -52,15 +66,22 @@ const BETTER = [
   // Node's `guardedFetch` never ends when an answer has more than 64 KB, and it
   // follows a redirect into the user's own network.
   [/^search\/own-address\/huge$/, (r) => r.answers[0].status === 200 && r.answers[0].body.includes("Punya sendiri 1"), ["calls", "usage"]],
+  // Node looks for missing addresses once; behind the gateway that is when the
+  // first one is missing, not when the page is opened first.
+  [/^dashboard\/quota\/codex-new$/, (r) => r.answers.every((a) => a.status === 200 && a.body.includes("dari@token.id")), ["by", "log"]],
   [/^search\/own-address\/moved-inside$/, (r) => r.answers[0].status === 502 && r.answers[0].body.includes("Blocked URL: private IP") && r.calls.length === 1, ["usage"]],
 ];
 /** Node sends the text "[object FormData]" to Cloudflare in place of the form:
  *  the `FormData` of Next is unknown to its `fetch`. */
 const FORMLESS = (c) => c.body === "[object FormData]";
-/** Combo members the gateway asks Node for arrive there as requests of their own. */
+/** A minute after its start Node looks for news in the public model catalogue. */
+const CATALOGUE = (c) => c.host === "models.dev" && c.headers.accept === "application/json";
+/** Combo members the gateway asks Node for arrive there as requests of their own,
+ *  and what both print about them can come in any order. */
 const ASKED = /^combo\/(node|unknown)-member/;
-const PARALLEL = /^(combo\/(fusion|timeout)|key\/|models\/)|\/keys$/;
+const PARALLEL = /^(combo\/(fusion|timeout|(node|unknown)-member)|key\/|(dashboard\/)?models\/)|^dashboard\/(login\/|keys\/use$)|^refused\/methods$|^provider\/kimchi\/|\/keys$/;
 function view(r, name) {
+  r = { ...r, calls: r.calls.filter((c) => !CATALOGUE(c)) };
   if (PARALLEL.test(name)) r = { ...r, calls: ordered(r.calls), usage: ordered(r.usage), details: ordered(r.details), log: ordered(r.log) };
   // Whether a stream ends before or after the combo says it began is chance.
   if (/^(combo\/|gemini\/names)/.test(name)) r = { ...r, log: [...r.log.filter((l) => !/\[COMBO\] Model \S+ succeeded/.test(l.line)), ...r.log.filter((l) => /\[COMBO\] Model \S+ succeeded/.test(l.line))] };
@@ -73,11 +94,13 @@ function view(r, name) {
   const pick = (h, keys) => Object.fromEntries(keys.filter((k) => h[k] !== undefined).map((k) => [k, h[k]]));
   const drop = (h) => Object.fromEntries(Object.entries(h).filter(([k]) => !CALL_NOISE.includes(k)).sort());
   return {
-    answers: r.answers.map((a) => ({ status: a.status, how: a.how, headers: { ...pick(a.headers, SAME_HEADERS), ...length(a.headers) }, body: a.body.split("\n") })),
+    answers: r.answers.map((a) => ({ status: a.status, how: a.how, headers: { ...pick(a.headers, SAME_HEADERS), ...length(a.headers) }, body: (a.at ? unclocked(a) : a.body).split("\n") })),
+    ...(r.answers.some((a) => a.by) ? { by: r.answers.map((a) => a.by) } : {}),
     calls: r.calls.map((c) => ({ ...c, headers: drop(c.headers) })),
     accounts: r.accounts,
     usage: r.usage,
     details: r.details,
+    records: r.records,
     log: { stdout: log("stdout"), stderr: log("stderr") },
   };
 }

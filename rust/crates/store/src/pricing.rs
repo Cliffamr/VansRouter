@@ -25,6 +25,20 @@ fn user(db: &Db) -> Result<Arc<Value>> {
     Ok(user)
 }
 
+/// `getPricing()`: the built-in prices with the user's over them.
+pub fn all(db: &Db) -> Result<Value> {
+    let mut out = tables::PRICING.g("provider").clone();
+    for (provider, models) in user(db)?.as_object().into_iter().flatten().filter(|(_, m)| m.t()) {
+        let all = js::ensure_obj(&mut out, provider);
+        for (model, own) in models.as_object().into_iter().flatten() {
+            let price = if all.g(model).t() { js::spread(all.g(model), own) } else { own.clone() };
+            all.set(model, price);
+        }
+    }
+    js::normalize(&mut out);
+    Ok(out)
+}
+
 /// Price record for a model, `None` when nothing is known about it.
 pub fn for_model(db: &Db, provider: &str, model: &str) -> Result<Option<Value>> {
     if model.is_empty() {

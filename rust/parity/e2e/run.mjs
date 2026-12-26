@@ -1,13 +1,16 @@
 // Sends the same requests to the Node server and to the gateway, and compares
-// answers, provider calls, database rows and log lines.
+// answers, provider calls, database rows and log lines. Of the dashboard's calls
+// it also checks who answered them.
 //   node run.mjs --node <.next/standalone> --gateway <vansrouter> --work <dir>
 //                [--only <regex>] [--part i/n] [--show n]
 // KEEP=1 writes equal results to sides.json too.
+import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { cases, HOSTS } from "./cases.mjs";
 import { differences, firstDifference } from "./compare.mjs";
+import { CLI } from "./dashboard.mjs";
 import { startMock } from "./mock.mjs";
 import { api, arg, call, start, wait } from "./servers.mjs";
 
@@ -26,7 +29,16 @@ const BASE = {
 
 // ── rows ────────────────────────────────────────────────────────────────────
 
-const fill = (v) => JSON.parse(JSON.stringify(v, (k, x) => (x && typeof x === "object" && "$later" in x ? new Date(Date.now() + x.$later * 1000).toISOString() : x)).replaceAll(":MOCK", `:${mock.port}`));
+/** `$later`: seconds from now; `$since`: from the start, the same for both sides. */
+const BEGUN = Date.now();
+const time = (x) => ("$later" in x ? Date.now() + x.$later * 1000 : "$since" in x ? BEGUN + x.$since * 1000 : null);
+const text = (v) => JSON.stringify(v, (k, x) => (x && typeof x === "object" && time(x) !== null ? new Date(time(x)).toISOString() : x)).replaceAll(":MOCK", `:${mock.port}`);
+const fill = (v) => JSON.parse(text(v));
+/** What `getConsistentMachineId("9r-cli-auth")` gives for the data in `dir`. */
+function cliToken(dir) {
+  const read = (file) => fs.readFileSync(path.join(dir, file), "utf8").trim();
+  return crypto.createHash("sha256").update(`${read("machine-id")}9r-cli-auth${read("auth/cli-secret")}`).digest("hex").slice(0, 16);
+}
 const DATE = "2026-01-01T00:00:00.000Z";
 function insert(db, rows) {
   const r = fill(rows);
@@ -39,12 +51,20 @@ function insert(db, rows) {
     db.prepare("INSERT INTO apiKeys (id,key,name,machineId,isActive,createdAt,allowedProviders,allowedCombos,allowedKinds) VALUES (?,?,?,?,?,?,?,?,?)").run(k.id, k.key, k.name, k.machineId, k.isActive, DATE, list(k.allowedProviders), list(k.allowedCombos), list(k.allowedKinds));
   }
   for (const [scope, key, value] of r.kv) db.prepare("INSERT OR REPLACE INTO kv VALUES (?,?,?)").run(scope, key, JSON.stringify(value));
+  for (const p of r.pools) db.prepare("INSERT INTO proxyPools VALUES (?,?,?,?,?,?)").run(p.id, p.isActive, p.testStatus, JSON.stringify(p.data), DATE, p.updatedAt || DATE);
+  for (const u of r.usage) db.prepare("INSERT INTO usageHistory (timestamp,provider,model,connectionId,apiKey,endpoint,promptTokens,completionTokens,cost,status,tokens) VALUES (?,?,?,?,?,?,?,?,?,?,?)").run(u.timestamp, u.provider, u.model, u.connectionId, u.apiKey, u.endpoint, u.promptTokens, u.completionTokens, u.cost, u.status, typeof u.tokens === "string" || u.tokens === null ? u.tokens : JSON.stringify(u.tokens));
+  for (const { ago, data } of r.days) {
+    // The servers run in Jakarta's time, which has no summer.
+    const date = new Date(BEGUN + 7 * 3600e3 - ago * 86400e3).toISOString().slice(0, 10);
+    db.prepare("INSERT INTO usageDaily VALUES (?,?)").run(date, JSON.stringify(data));
+  }
+  for (const { text, ...d } of r.details) db.prepare("INSERT INTO requestDetails (id,timestamp,provider,model,connectionId,status,data) VALUES (?,?,?,?,?,?,?)").run(d.id, d.timestamp, d.provider, d.model, d.connectionId, d.status, text ?? JSON.stringify(d));
   db.exec("COMMIT");
 }
 function clean(db) {
   db.exec("BEGIN IMMEDIATE");
-  for (const t of ["providerNodes", "providerConnections", "combos", "apiKeys", "requestDetails", "usageHistory", "usageDaily", "cachedProviderModels"]) db.exec(`DELETE FROM ${t}`);
-  db.exec("DELETE FROM kv WHERE scope IN ('customModels','disabledModels','modelAliases')");
+  for (const t of ["providerNodes", "providerConnections", "combos", "apiKeys", "requestDetails", "usageHistory", "usageDaily", "cachedProviderModels", "proxyPools"]) db.exec(`DELETE FROM ${t}`);
+  db.exec("DELETE FROM kv WHERE scope IN ('customModels','disabledModels','modelAliases','pricing')");
   db.exec("COMMIT");
 }
 
@@ -52,7 +72,9 @@ function clean(db) {
 
 const NOISE = /^\[Gateway\]|▲ Next|^- (Local|Network)|✓ (Ready|Starting)|^\[DB\]|ModelCatalog|modelCatalog|models\.dev|InitApp|\[ProxyFetch\] Proxy failed, falling back to direct|^\s*$/;
 async function play(side, port) {
-  const s = await start(side, path.join(work, side), port, mock);
+  const mark = { VANSROUTER_NODE_ARGS: JSON.stringify(["--import", new URL("mark.mjs", import.meta.url).href]) };
+  const s = await start(side, path.join(work, side), port, mock, side === "rust" ? mark : {});
+  const cli = cliToken(s.dir);
   const db = new DatabaseSync(path.join(s.dir, "db/data.sqlite"));
   db.exec("PRAGMA busy_timeout=5000");
   const results = new Map();
@@ -72,7 +94,15 @@ async function play(side, port) {
     const from = s.log.length;
     const answers = [];
     const begun = Date.now();
-    for (const step of c.steps) answers.push(await call(port, fill(step)));
+    for (const step of c.steps) {
+      const answer = await call(port, JSON.parse(text(step).replaceAll(CLI, cli)));
+      const by = answer.headers?.["x-answered-by"] || "gateway";
+      // Only the gateway's side says who answered, and only these cases tell who should.
+      if (c.name.startsWith("dashboard/")) Object.assign(answer, { by: side === "node" ? (step.node ? "node" : "gateway") : by, at: Date.now() });
+      answers.push(answer);
+      // Accounts of one millisecond have no order.
+      if (c.name.startsWith("dashboard/")) await wait(2);
+    }
     const ms = Date.now() - begun;
     // Usage and details are written a moment later.
     const size = () => `${s.log.length} ${db.prepare("SELECT (SELECT COUNT(*) FROM usageHistory) + (SELECT COUNT(*) FROM requestDetails) AS n").get().n}`;
@@ -87,9 +117,10 @@ async function play(side, port) {
       ms,
       answers,
       calls: structuredClone(mock.calls()),
-      accounts: rows("SELECT id,isActive,data,updatedAt FROM providerConnections ORDER BY id").map((r) => ({ ...r, data: JSON.parse(r.data) })),
+      accounts: rows("SELECT id,isActive,data,updatedAt FROM providerConnections ORDER BY rowid").map((r) => ({ ...r, data: JSON.parse(r.data) })),
       usage: rows("SELECT timestamp,provider,model,connectionId,apiKey,apiKeyName,endpoint,promptTokens,completionTokens,cost,status,tokens,meta FROM usageHistory ORDER BY id"),
-      details: rows("SELECT provider,model,connectionId,apiKey,apiKeyName,status,data FROM requestDetails ORDER BY rowid").map((r) => ({ ...r, data: JSON.parse(r.data) })),
+      details: rows("SELECT provider,model,connectionId,apiKey,apiKeyName,status,data FROM requestDetails ORDER BY rowid").map((r) => ({ ...r, data: c.rows.details.length ? r.data : JSON.parse(r.data) })),
+      records: Object.fromEntries(["apiKeys", "combos", "providerNodes", "proxyPools", "kv", "usageDaily"].filter((t) => t !== "usageDaily" || c.name.startsWith("dashboard/")).map((t) => [t, rows(`SELECT * FROM ${t} ORDER BY rowid`)])),
       log: s.log.slice(from).filter((l) => !NOISE.test(l.line)),
     });
     const { json } = await api(port, "GET", "/api/providers/circuit-breakers");

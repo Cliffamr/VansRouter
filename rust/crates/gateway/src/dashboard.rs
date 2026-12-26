@@ -1,9 +1,10 @@
-//! Dashboard calls whose answers depend on what this process remembers. Node
-//! checks the login and answers; what is known here is added to that. After a
-//! change that makes something here outdated, it is forgotten.
+//! The dashboard's calls. Those that only need the database are answered in
+//! `api`. The answers of others depend on what this process remembers: Node checks
+//! the login and answers, and what is known here is added to that. After a change
+//! that makes something here outdated, it is forgotten.
 
 use crate::live::Live;
-use crate::log;
+use crate::{api, log};
 use crate::state::{blocking, App};
 use axum::body::{Body, BodyDataStream};
 use axum::extract::Request;
@@ -19,7 +20,11 @@ use vr_store::combos;
 
 const PING: Duration = Duration::from_secs(25);
 
-pub async fn answer(app: Arc<App>, mut request: Request) -> Response {
+pub async fn answer(app: Arc<App>, request: Request) -> Response {
+    let mut request = match api::answer(&app, request).await {
+        Ok(answer) => return answer,
+        Err(request) => request,
+    };
     let (method, path) = (request.method().as_str().to_owned(), request.uri().path().to_owned());
     let plain = |request: &mut Request| drop(request.headers_mut().remove(header::ACCEPT_ENCODING));
     match (method.as_str(), path.as_str()) {

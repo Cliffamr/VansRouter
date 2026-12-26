@@ -1,6 +1,7 @@
 //! The gateway in front of the Node server: it answers what it can itself and
 //! passes everything else on.
 
+mod api;
 pub mod auth;
 pub mod chat;
 pub mod combo;

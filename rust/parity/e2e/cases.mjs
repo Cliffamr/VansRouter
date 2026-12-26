@@ -1,6 +1,7 @@
 // The requests that are sent to both servers. Each case brings its own rows
 // (nodes, accounts, combos, keys), which are removed again afterwards.
 import fs from "node:fs";
+import { dashboard } from "./dashboard.mjs";
 import { PIXEL } from "./media.mjs";
 import { SCRIPTS } from "./mock.mjs";
 
@@ -100,7 +101,7 @@ function compatible(rows, kind, scripts, more = {}) {
   });
   return { prefix, id };
 }
-export const empty = () => ({ nodes: [], connections: [], combos: [], keys: [], kv: [] });
+export const empty = () => ({ nodes: [], connections: [], combos: [], keys: [], kv: [], pools: [], usage: [], days: [], details: [] });
 const combo = (rows, name, models, more = {}) => rows.combos.push({ id: uuid(), name, kind: null, models, context_length: null, ...more });
 const key = (rows, value, more = {}) => rows.keys.push({ id: uuid(), key: value, name: `Kunci ${serial}`, machineId: "m", isActive: 1, allowedProviders: null, allowedCombos: null, allowedKinds: null, ...more });
 
@@ -774,5 +775,7 @@ add("before/v1", () => [...WAYS.map((w) => before(`/v1/${w}`)), ...["/v1", "/v1/
 add("before/far", () => ["/v1/messages", "/v1beta/models"].flatMap((p) => [before(p, FAR), before(p, { origin: "https://situs.example" })]));
 add("before/open", () => ({ settings: { allowRemoteNoApiKey: true }, steps: ["/v1/messages", "/v1beta/models/x"].map((p) => before(p, FAR)) }));
 add("models/root", (rows) => { builtin(rows, "deepseek", ["ok"]); return [get("/v1"), get("/v1/v1"), get("/api/v1"), get("/v1/"), get("/v1?x=1"), { method: "POST", path: "/v1", body: {} }]; });
+
+dashboard({ add, account, builtin, compatible, combo, key, get, post, later, FAR, models, REGISTRY });
 
 export const HOSTS = [...new Set([...JSON.stringify([PROVIDERS, MEDIA]).matchAll(/https:\/\/([a-zA-Z0-9.-]+[a-zA-Z0-9])/g)].map((m) => m[1]))];

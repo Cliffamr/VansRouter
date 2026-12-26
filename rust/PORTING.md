@@ -29,7 +29,8 @@ processes use the same SQLite database.
 | `/v1/embeddings`, `/v1/systemone`, `/v1/images/generations`, `/v1/audio/speech`, `/v1/audio/transcriptions`, `/v1/search`, `/v1/web/fetch`, `/v1/videos/*` | `src/sse/handlers`, `open-sse/handlers` | done for API-key providers |
 | Server, proxy to Node, live usage, console log, circuit breakers | `src/app/api`, `custom-server.js` | done |
 | `/v1/audio/voices` | `src/app/api/v1` | on Node: it asks the dashboard API |
-| Dashboard API | `src/app/api` | on Node |
+| Dashboard API, what only needs the database: keys, models, reading combos and settings, usage, prices, proxies, the user's own servers, accounts | `src/app/api` | done |
+| Dashboard API, the rest | `src/app/api` | on Node, see below |
 | Dashboard pages | `src/app` | stays React, served by Node |
 
 ## How it runs
@@ -49,6 +50,8 @@ alone as it always did. The Docker image contains the gateway; the npm package
 
 Node keeps migrating the database; the gateway answers by itself once Node is up
 and the schema version is the one it knows, and passes everything on until then.
+What the gateway changes there Node sees at once, except what it remembers for a
+while: prices (5 s), names of accounts and models allowed to a key (30 s).
 
 | Variable | Meaning |
 | --- | --- |
@@ -84,7 +87,12 @@ processes on one database need. Without them nothing changes in Node.
   `HEAD`;
 - bodies that make the JS code stumble (`null`, a number for a list), because its
   error texts name variables of the minified build;
-- recordings and videos of more than 100 MB or of unknown size.
+- recordings and videos of more than 100 MB or of unknown size;
+- of the dashboard's calls: login and passwords, changes to combos and settings
+  (Node has to apply them to itself), backups, everything that asks a provider
+  (tests, model lists, OAuth, quotas) or touches the machine (tunnels, CLI tools,
+  MCP, Headroom, updates). `route` in `crates/gateway/src/api/mod.rs` names the
+  ones answered here; anything unusual in one of them goes to Node as it came.
 
 Besides chat, these stay there as well: speech with `edge-tts`, `google-tts`
 (unofficial addresses, asked as a browser would) and `local-device`; speech with

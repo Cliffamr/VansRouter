@@ -1,5 +1,5 @@
-//! Who is asking, and whether they may use the models: what `custom-server.js`
-//! reads from the socket, and the `/v1` part of `src/dashboardGuard.js`.
+//! Who is asking, and whether they may use the models or the dashboard: what
+//! `custom-server.js` reads from the socket, and `src/dashboardGuard.js`.
 
 use crate::reply::Reply;
 use crate::state::{blocking, App, Client};
@@ -7,7 +7,9 @@ use crate::{auth, log};
 use axum::http::header::HeaderMap;
 use axum::http::{HeaderValue, Uri};
 use std::net::IpAddr;
+use std::path::Path;
 use vr_core::js::{self, J, Value};
+use vr_store::settings;
 
 /// Headers as an object: lower-case names, repeated ones joined.
 pub fn object(headers: &HeaderMap) -> Value {
@@ -122,6 +124,44 @@ pub fn may_use_models(app: &App, settings: &Value, headers: &HeaderMap, uri: &Ur
     open
 }
 
+// ── the dashboard ───────────────────────────────────────────────────────────
+
+/// Whether a token is one the dashboard made for somebody who signed in
+/// (`verifyDashboardAuthToken`), and still good.
+fn is_session(token: &str, secret: &[u8], now: f64) -> bool {
+    let Some((signed, signature)) = token.rsplit_once('.') else { return false };
+    let Some((header, claims)) = signed.split_once('.') else { return false };
+    let own = js::hmac_sha256(secret, signed.as_bytes());
+    // Every byte is compared, so the time taken says nothing.
+    let is_ours = js::b64url_decode(signature).is_some_and(|s| s.len() == own.len() && s.iter().zip(own).fold(0, |d, (a, b)| d | (a ^ b)) == 0);
+    let json = |part: &str| js::b64url_decode(part).and_then(|b| js::parse_bytes(&b).ok()).filter(Value::is_object).unwrap_or_default();
+    if secret.is_empty() || !is_ours {
+        return false;
+    }
+    let (header, claims) = (json(header), json(claims));
+    header.g("alg") == "HS256"
+        && !header.has("crit")
+        && claims.g("authenticated") == &Value::Bool(true)
+        && (!claims.has("iat") || claims.g("iat").num().is_some())
+        && claims.g("exp").num().is_some_and(|t| t > now)
+        && (!claims.has("nbf") || claims.g("nbf").num().is_some_and(|t| t <= now))
+}
+/// The secret behind those tokens. Node makes one when there is none yet.
+fn session_secret(data_dir: &Path) -> Vec<u8> {
+    let own = js::env("JWT_SECRET").filter(|s| !s.is_empty());
+    own.or_else(|| std::fs::read_to_string(data_dir.join("jwt-secret")).ok().map(|s| js::trim(&s).to_owned())).unwrap_or_default().into_bytes()
+}
+/// `isAuthenticated(request)`, or a tool of this gateway's own. Who is refused
+/// here goes to Node, which checks again.
+pub fn may_use_dashboard(app: &App, headers: &HeaderMap) -> bool {
+    let cookies = get(headers, "cookie");
+    // The last one of a name counts.
+    let token = cookies.split(';').filter_map(|c| js::trim(c).strip_prefix("auth_token=")).last();
+    token.is_some_and(|t| is_session(t, &session_secret(&app.data_dir), js::now_s() as f64))
+        || auth::trusted(&app.data_dir, &object(headers)) == Some(true)
+        || blocking(|| settings::get(&app.db)).is_ok_and(|s| s.g("requireLogin") == &Value::Bool(false))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -145,5 +185,44 @@ mod tests {
         assert_eq!(seen("127.0.0.1", &[("origin", "https://evil.example")]).2, false);
         assert_eq!(seen("127.0.0.1", &[("origin", "http://localhost:3000")]).2, true);
         assert_eq!(seen("127.0.0.1", &[("origin", "null")]).2, false);
+    }
+
+    #[test]
+    fn a_session_is_one_that_was_signed_here() {
+        let now = 1_800_000_000.0;
+        let token = |header: &str, claims: &str, secret: &str| {
+            let signed = format!("{}.{}", js::b64url(header), js::b64url(claims));
+            format!("{signed}.{}", js::b64url(js::hmac_sha256(secret.as_bytes(), signed.as_bytes())))
+        };
+        let (header, claims) = (r#"{"alg":"HS256"}"#, r#"{"authenticated":true,"iat":1799999000,"exp":1800000001}"#);
+        let good = token(header, claims, "secret");
+        assert!(is_session(&good, b"secret", now));
+        assert!(!is_session(&good, b"other", now));
+        assert!(!is_session(&good, b"secret", now + 1.0));
+        assert!(!is_session(&token(header, claims, ""), b"", now));
+        for bad in ["", ".", "..", "a.b", "a.b.c", &good[..good.len() - 1], &format!("{good}A"), &format!("{good}="), &format!("{good}.")] {
+            assert!(!is_session(bad, b"secret", now), "{bad}");
+        }
+        // Another claim under the same signature.
+        let other = token(header, &claims.replace("1800000001", "1900000000"), "x");
+        let (parts, of): (Vec<&str>, Vec<&str>) = (good.split('.').collect(), other.split('.').collect());
+        assert!(!is_session(&format!("{}.{}.{}", parts[0], of[1], parts[2]), b"secret", now));
+        for claims in [
+            "{}",
+            "[]",
+            "null",
+            r#"{"authenticated":true}"#,
+            r#"{"authenticated":true,"exp":"1900000000"}"#,
+            r#"{"authenticated":true,"exp":1900000000,"nbf":1800000001}"#,
+            r#"{"authenticated":true,"exp":1900000000,"nbf":"1"}"#,
+            r#"{"authenticated":true,"exp":1900000000,"iat":"1"}"#,
+            r#"{"scope":"password-change","exp":1900000000}"#,
+        ] {
+            assert!(!is_session(&token(header, claims, "secret"), b"secret", now), "{claims}");
+        }
+        for header in ["{}", r#"{"alg":"none"}"#, r#"{"alg":"HS512"}"#, r#"{"alg":"HS256","crit":["b64"],"b64":false}"#] {
+            assert!(!is_session(&token(header, claims, "secret"), b"secret", now), "{header}");
+        }
+        assert!(is_session(&token(header, r#"{"authenticated":true,"exp":1900000000,"nbf":1799999999}"#, "secret"), b"secret", now));
     }
 }
