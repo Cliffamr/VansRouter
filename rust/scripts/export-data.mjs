@@ -52,6 +52,9 @@ const caveman = await load("open-sse/rtk/cavemanPrompts.js");
 const ponytail = await load("open-sse/rtk/ponytailPrompts.js");
 const signatures = await load("open-sse/config/defaultThinkingSignature.js");
 const presets = await load("src/lib/comboPresets.js");
+// A module of the older kind, which Node takes for one of the newer.
+const cowork = {};
+new Function("module", fs.readFileSync(path.join(ROOT, "src/shared/constants/coworkPlugins.js"), "utf8"))(cowork);
 const netlify = await load("src/lib/network/netlifyRelay.js");
 const { RELAY_TARGET_GUARD_SOURCE } = await load("src/shared/utils/ssrfGuard.js");
 /** The template a route keeps the program for a relay in. The route itself needs Next. */
@@ -117,6 +120,7 @@ const files = {
     ollamaModels: (await load("open-sse/config/ollamaModels.js")).ollamaModels,
     proxySources: (await load("src/shared/constants/publicProxySources.js")).PUBLIC_PROXY_SOURCES,
     geminiVoices: (await (await load("open-sse/handlers/ttsProviders/gemini.js")).fetchGeminiVoices()),
+    coworkPlugins: { remote: cowork.exports.DEFAULT_PLUGINS, local: cowork.exports.LOCAL_STDIO_PLUGINS },
     // The small programs people put on servers elsewhere to send requests through.
     relays: {
       vercel: relay("vercel"),

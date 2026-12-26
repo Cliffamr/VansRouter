@@ -8,6 +8,7 @@ pub mod backup;
 pub mod combos;
 pub mod connections;
 pub mod details;
+pub mod foreign;
 pub mod keys;
 pub mod kv;
 pub mod models;

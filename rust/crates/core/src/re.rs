@@ -281,6 +281,8 @@ fn expand(t: &str, m: &Match, tpl: &str, out: &mut String) {
         let (text, used): (Option<&str>, usize) = match n {
             b'$' => (Some("$"), 2),
             b'&' => (Some(&t[m.start..m.end]), 2),
+            b'`' => (Some(&t[..m.start]), 2),
+            b'\'' => (Some(&t[m.end..]), 2),
             b'0'..=b'9' => {
                 let two = b.get(i + 2).filter(|d| d.is_ascii_digit()).map(|d| ((n - b'0') * 10 + (d - b'0')) as usize);
                 match two.filter(|&k| k >= 1 && k < m.groups.len()) {

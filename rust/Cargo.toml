@@ -32,6 +32,7 @@ crc32fast = "1"
 ring = "0.17"
 chrono-tz = { version = "0.10", default-features = false, features = ["std"] }
 url = "2"
+toml = { version = "1", default-features = false, features = ["std", "parse", "serde", "preserve_order"] }
 icu_collator = "2"
 unicode-normalization = "0.1"
 encoding_rs = "0.8"

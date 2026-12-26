@@ -574,6 +574,61 @@
    }
   }
  ],
+ "coworkPlugins": {
+  "remote": [
+   {
+    "name": "exa",
+    "title": "Exa",
+    "description": "Real-time web search and code documentation",
+    "url": "https://mcp.exa.ai/mcp",
+    "transport": "http",
+    "oauth": false,
+    "toolNames": [
+     "web_search_exa",
+     "web_fetch_exa"
+    ]
+   },
+   {
+    "name": "tavily",
+    "title": "Tavily",
+    "description": "Real-time web search optimized for LLM agents",
+    "url": "https://mcp.tavily.com/mcp",
+    "transport": "http",
+    "oauth": true,
+    "toolNames": [
+     "tavily_search",
+     "tavily_extract",
+     "tavily_crawl",
+     "tavily_map"
+    ]
+   }
+  ],
+  "local": [
+   {
+    "name": "browsermcp",
+    "title": "Browser MCP",
+    "description": "Control your running Chrome (requires Chrome extension)",
+    "extensionUrl": "https://chromewebstore.google.com/detail/browser-mcp-automate-your/bjfgambnhccakkhmkepdoekmckoijdlc",
+    "command": "npx",
+    "args": [
+     "-y",
+     "@browsermcp/mcp@latest"
+    ],
+    "toolNames": [
+     "browser_navigate",
+     "browser_snapshot",
+     "browser_click",
+     "browser_type",
+     "browser_screenshot",
+     "browser_get_console_logs",
+     "browser_wait",
+     "browser_press_key",
+     "browser_go_back",
+     "browser_go_forward"
+    ]
+   }
+  ]
+ },
  "relays": {
   "vercel": "\nfunction assertTrustedTarget(rawUrl) {\n  const parsed = new URL(rawUrl);\n  const host = parsed.hostname.toLowerCase();\n  if (![\"http:\", \"https:\"].includes(parsed.protocol) || parsed.username || parsed.password) {\n    throw new Error(\"Blocked URL: unsupported target\");\n  }\n  if ([\"localhost\", \"ip6-localhost\", \"ip6-loopback\"].includes(host) ||\n      host.endsWith(\".internal\") || host.endsWith(\".local\") || host.endsWith(\".localhost\")) {\n    throw new Error(\"Blocked URL: internal host\");\n  }\n  const ipv4 = host.split(\".\");\n  if (ipv4.length === 4 && ipv4.every((part) => /^\\d{1,3}$/.test(part) && Number(part) <= 255)) {\n    const ip = ipv4.reduce((value, part) => value * 256 + Number(part), 0) >>> 0;\n    const blocked = [[0, 8], [167772160, 8], [2130706432, 8], [2851995648, 16], [2852039168, 12], [2886729728, 12], [3232235520, 16], [1681915904, 10], [3758096384, 4], [4026531840, 4]];\n    if (blocked.some(([base, bits]) => (ip & ((0xffffffff << (32 - bits)) >>> 0)) === (base & ((0xffffffff << (32 - bits)) >>> 0)))) {\n      throw new Error(\"Blocked URL: private IP\");\n    }\n  }\n  const ipv6 = host.replace(/^\\[|\\]$/g, \"\").toLowerCase();\n  if (ipv6 === \"::\" || ipv6 === \"::1\" || ipv6.startsWith(\"::ffff:\") || ipv6.startsWith(\"fe80:\") || ipv6.startsWith(\"fc\") || ipv6.startsWith(\"fd\")) {\n    throw new Error(\"Blocked URL: private IP\");\n  }\n}\nexport const config = { runtime: \"edge\" };\n\nexport default async function handler(req) {\n  const target = req.headers.get(\"x-relay-target\");\n  const relayPath = req.headers.get(\"x-relay-path\") || \"/\";\n  if (!target) {\n    return new Response(JSON.stringify({ error: \"Missing x-relay-target header\" }), {\n      status: 400,\n      headers: { \"content-type\": \"application/json\" },\n    });\n  }\n\n  let targetUrl;\n  try {\n    const base = target.replace(/\\/+$/, \"\");\n    const path = relayPath.startsWith(\"/\") ? relayPath : \"/\" + relayPath;\n    targetUrl = base + path;\n    assertTrustedTarget(targetUrl);\n  } catch (error) {\n    return new Response(JSON.stringify({ error: error.message }), { status: 400, headers: { \"content-type\": \"application/json\" } });\n  }\n\n  const rawHeaders = {};\n  for (const [key, value] of req.headers.entries()) rawHeaders[key] = value;\n  delete rawHeaders[\"x-relay-target\"];\n  delete rawHeaders[\"x-relay-path\"];\n  delete rawHeaders[\"host\"];\n\n  const response = await fetch(targetUrl, {\n    method: req.method,\n    headers: rawHeaders,\n    body: req.method !== \"GET\" && req.method !== \"HEAD\" ? req.body : undefined,\n    duplex: \"half\",\n  });\n\n  return new Response(response.body, {\n    status: response.status,\n    headers: response.headers,\n  });\n}\n",
   "cloudflare": "\nfunction assertTrustedTarget(rawUrl) {\n  const parsed = new URL(rawUrl);\n  const host = parsed.hostname.toLowerCase();\n  if (![\"http:\", \"https:\"].includes(parsed.protocol) || parsed.username || parsed.password) {\n    throw new Error(\"Blocked URL: unsupported target\");\n  }\n  if ([\"localhost\", \"ip6-localhost\", \"ip6-loopback\"].includes(host) ||\n      host.endsWith(\".internal\") || host.endsWith(\".local\") || host.endsWith(\".localhost\")) {\n    throw new Error(\"Blocked URL: internal host\");\n  }\n  const ipv4 = host.split(\".\");\n  if (ipv4.length === 4 && ipv4.every((part) => /^\\d{1,3}$/.test(part) && Number(part) <= 255)) {\n    const ip = ipv4.reduce((value, part) => value * 256 + Number(part), 0) >>> 0;\n    const blocked = [[0, 8], [167772160, 8], [2130706432, 8], [2851995648, 16], [2852039168, 12], [2886729728, 12], [3232235520, 16], [1681915904, 10], [3758096384, 4], [4026531840, 4]];\n    if (blocked.some(([base, bits]) => (ip & ((0xffffffff << (32 - bits)) >>> 0)) === (base & ((0xffffffff << (32 - bits)) >>> 0)))) {\n      throw new Error(\"Blocked URL: private IP\");\n    }\n  }\n  const ipv6 = host.replace(/^\\[|\\]$/g, \"\").toLowerCase();\n  if (ipv6 === \"::\" || ipv6 === \"::1\" || ipv6.startsWith(\"::ffff:\") || ipv6.startsWith(\"fe80:\") || ipv6.startsWith(\"fc\") || ipv6.startsWith(\"fd\")) {\n    throw new Error(\"Blocked URL: private IP\");\n  }\n}\nexport default {\n  async fetch(request, env, ctx) {\n    const target = request.headers.get(\"x-relay-target\");\n    const relayPath = request.headers.get(\"x-relay-path\") || \"/\";\n    \n    if (!target) {\n      return new Response(JSON.stringify({ error: \"Missing x-relay-target header\" }), {\n        status: 400,\n        headers: { \"content-type\": \"application/json\" },\n      });\n    }\n\n    let targetUrl;\n    try {\n      const base = target.replace(/\\/+$/, \"\");\n      const path = relayPath.startsWith(\"/\") ? relayPath : \"/\" + relayPath;\n      targetUrl = base + path;\n      assertTrustedTarget(targetUrl);\n    } catch (error) {\n      return new Response(JSON.stringify({ error: error.message }), { status: 400, headers: { \"content-type\": \"application/json\" } });\n    }\n    const newRequestInit = {\n      method: request.method,\n      headers: new Headers(request.headers),\n    };\n\n    if (request.method !== \"GET\" && request.method !== \"HEAD\") {\n      newRequestInit.body = request.body;\n      newRequestInit.duplex = \"half\";\n    }\n\n    newRequestInit.headers.delete(\"x-relay-target\");\n    newRequestInit.headers.delete(\"x-relay-path\");\n    newRequestInit.headers.delete(\"host\");\n\n    try {\n      const response = await fetch(targetUrl, newRequestInit);\n      return new Response(response.body, {\n        status: response.status,\n        headers: response.headers,\n      });\n    } catch (error) {\n      return new Response(JSON.stringify({ error: error.message }), {\n        status: 502,\n        headers: { \"content-type\": \"application/json\" },\n      });\n    }\n  },\n};\n",

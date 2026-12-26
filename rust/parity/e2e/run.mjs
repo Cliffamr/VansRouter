@@ -12,6 +12,7 @@ import { cases, HOSTS } from "./cases.mjs";
 import { differences, firstDifference } from "./compare.mjs";
 import { CLI } from "./dashboard.mjs";
 import { install } from "./devin.mjs";
+import * as tools from "./tools.mjs";
 import { speak } from "./voices.mjs";
 import { startMock } from "./mock.mjs";
 import { furnish, kept } from "./profiles.mjs";
@@ -104,6 +105,8 @@ async function play(side, port) {
       last = JSON.stringify(settings);
     }
     if (c.rows.combos.length || /^(models|key|refused)\//.test(c.name)) await api(port, "POST", "/api/combos/presets", { source: "claude" }).then(() => db.exec("DELETE FROM combos WHERE id NOT LIKE '00000000-%'"));
+    if (c.files) tools.furnish(s.dir, c.files);
+    const homes = [];
     mock.reset();
     const from = s.log.length;
     const answers = [];
@@ -119,8 +122,12 @@ async function play(side, port) {
       if (made) jar.set(`id ${[...jar.keys()].filter((k) => k.startsWith("id ")).length}`, made);
       const by = answer.headers?.["x-answered-by"] || "gateway";
       // Only the gateway's side says who answered, and only these cases tell who should.
-      if (c.name.startsWith("dashboard/")) Object.assign(answer, { by: side === "node" ? (step.node ? "node" : "gateway") : by, at: Date.now() });
+      if (c.name.startsWith("dashboard/")) Object.assign(answer, { by: step.any ? "any" : side === "node" ? (step.node ? "node" : "gateway") : by, at: Date.now() });
       answers.push(answer);
+      if (c.files) {
+        answer.body = answer.body.replaceAll(s.dir, "<home>");
+        homes.push(tools.found(s.dir));
+      }
       // Accounts of one millisecond have no order.
       if (c.name.startsWith("dashboard/")) await wait(2);
     }
@@ -142,9 +149,10 @@ async function play(side, port) {
       usage: rows("SELECT timestamp,provider,model,connectionId,apiKey,apiKeyName,endpoint,promptTokens,completionTokens,cost,status,tokens,meta FROM usageHistory ORDER BY id"),
       details: rows("SELECT provider,model,connectionId,apiKey,apiKeyName,status,data FROM requestDetails ORDER BY rowid").map((r) => ({ ...r, data: c.rows.details.length ? r.data : JSON.parse(r.data) })),
       records: Object.fromEntries(["apiKeys", "combos", "providerNodes", "proxyPools", "proxyPoolFitness", "kv", "usageDaily", "settings"].filter((t) => (t !== "usageDaily" || c.name.startsWith("dashboard/")) && (t !== "settings" || c.fresh)).map((t) => [t, rows(`SELECT * FROM ${t} ORDER BY rowid`)])),
-      ...(c.name.startsWith("bedrock/profile/") ? { files: kept(s.dir) } : {}),
-      log: s.log.slice(from).filter((l) => !NOISE.test(l.line)),
+      ...(c.name.startsWith("bedrock/profile/") ? { files: kept(s.dir) } : c.files ? { files: homes } : {}),
+      log: s.log.slice(from).filter((l) => !NOISE.test(l.line)).map((l) => (c.files ? { ...l, line: l.line.replaceAll(s.dir, "<home>") } : l)),
     });
+    if (c.files) tools.furnish(s.dir, {});
     if (c.fresh) store(db, BASE), last = JSON.stringify(BASE);
     const { json } = await api(port, "GET", "/api/providers/circuit-breakers");
     for (const b of json?.statuses || []) if (b.state !== "CLOSED" || b.failureCount || b.failures) await api(port, "POST", `/api/providers/circuit-breakers/${encodeURIComponent(b.name)}/reset`);

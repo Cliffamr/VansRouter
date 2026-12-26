@@ -20,6 +20,7 @@ mod probe;
 mod relays;
 mod settings;
 mod small;
+mod tools;
 mod translator;
 pub mod voices;
 mod usage;
@@ -95,6 +96,7 @@ fn may_come_in(app: &App, method: &str, path: &str, headers: &HeaderMap) -> bool
         "/api/shutdown" => guard::is_own_tool(app, headers) || guard::session(app, headers).is_some(),
         p if p.starts_with("/api/auth/oidc/") => true,
         "/api/auth/reset-password" => guard::is_own_tool(app, headers) || (guard::is_local(headers) && guard::may_use_dashboard(app, headers)),
+        "/api/cli-tools/cowork-settings" => guard::is_own_tool(app, headers) || (guard::is_local(headers) && guard::may_use_dashboard(app, headers)),
         "/api/settings/database" => guard::is_own_tool(app, headers) || guard::session(app, headers).is_some(),
         "/api/settings" if method == "PATCH" && guard::may_change_password(app, headers) => true,
         _ => guard::may_use_dashboard(app, headers),
@@ -180,6 +182,8 @@ fn route(method: &str, path: &str) -> Option<(Handler, String)> {
         ("PUT", ["provider-nodes", id]) => (nodes::update, id),
         ("DELETE", ["provider-nodes", id]) => (nodes::delete, id),
 
+        (_, ["cli-tools", tool]) => (tools::route(method, tool)?, tool),
+
         ("GET", ["providers"]) => (accounts::list, ""),
         ("POST", ["providers"]) => (accounts::create, ""),
         ("GET", ["providers", "client"]) => (accounts::with_quota, ""),
@@ -216,6 +220,10 @@ fn later(method: &str, path: &str) -> Option<(Later, String)> {
         ("GET", "auth/oidc/callback") => |a| Box::pin(oidc::callback(a)),
         ("POST", "auth/oidc/test") => |a| Box::pin(oidc::test(a)),
         ("GET", "version") => |a| Box::pin(small::version(a)),
+        ("GET", "cli-tools/all-statuses") => |a| Box::pin(tools::statuses(a)),
+        ("GET", "cli-tools/devin-settings") => |a| Box::pin(tools::devin(a)),
+        ("GET", "cli-tools/cowork-mcp-registry") => |a| Box::pin(tools::cowork::registry(a)),
+        ("POST", "cli-tools/cowork-mcp-tools") => |a| Box::pin(tools::cowork::server(a)),
         ("POST", "settings/proxy-test") => |a| Box::pin(probe::proxy(a)),
         ("POST", "proxy-pools/import-public") => |a| Box::pin(relays::import(a)),
         ("POST", "proxy-pools/vercel-deploy") => |a| Box::pin(relays::vercel(a)),
@@ -257,7 +265,7 @@ fn later(method: &str, path: &str) -> Option<(Later, String)> {
     Some((handler, String::new()))
 }
 /// Whether a call takes a body that is missing or broken, too.
-fn takes_anything(path: &str) -> bool {
+fn takes_anything(method: &str, path: &str) -> bool {
     let ends = |all: &[&str]| all.iter().any(|end| path.ends_with(end));
     match path.strip_prefix("/api/").and_then(|p| p.split('/').next()) {
         Some("auth" | "oauth" | "locale" | "shutdown") => true,
@@ -265,6 +273,8 @@ fn takes_anything(path: &str) -> bool {
         Some("proxy-pools") => ends(&["/test", "/import-public", "/clear", "/clear-all"]),
         Some("usage") => ends(&["-reset", "/codex-reset-credits"]),
         Some("combos") => path == "/api/combos/presets",
+        // Only where it takes something away.
+        Some("cli-tools") => method == "DELETE" && path == "/api/cli-tools/hermes-settings",
         _ => false,
     }
 }
@@ -296,8 +306,9 @@ pub async fn answer(app: &Arc<App>, request: Request) -> Result<Response, Reques
     if reads && path == "/api/models" {
         ask.open = app.models.open(&app.http).await;
     }
-    let takes_anything = takes_anything(path);
-    let (request, reply) = if reads || request.method() == Method::DELETE {
+    let takes_anything = takes_anything(method, path);
+    let is_named_in_body = takes_anything || path == "/api/cli-tools/codex-profiles";
+    let (request, reply) = if reads || (method == "DELETE" && !is_named_in_body) {
         let reply = work.run(&ask).await;
         (request, reply)
     } else {

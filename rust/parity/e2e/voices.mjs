@@ -96,7 +96,7 @@ export function voices({ add, account, get, post, session, FAR }) {
   // Behind a login Node asks itself as a stranger.
   add("dashboard/voices/login", (rows) => { rows.connections.push(account("deepgram", "", { apiKey: unlike("j0") })); return { settings: { requireLogin: true }, steps: [node(get(ALL)), node(get("/api/media-providers/tts/deepgram/voices")), get("/api/media-providers/tts/deepgram/voices", { cookie: `auth_token=${session()}` }), get("/v1/audio/voices?provider=local-device")] }; });
   add("dashboard/voices/login-public", (rows) => { rows.connections.push(account("deepgram", "", { apiKey: unlike("j0") })); return { settings: { requireLogin: true }, steps: [get("/v1/audio/voices?provider=deepgram")] }; });
-  add("dashboard/voices/far", (rows) => { rows.connections.push(account("deepgram", "", { apiKey: unlike("j0") })); return { settings: { requireApiKey: true }, steps: ["deepgram", "local-device"].map((id) => get(`/v1/audio/voices?provider=${id}`, FAR)) }; });
+  add("dashboard/voices/far", (rows) => { rows.connections.push(account("deepgram", "", { apiKey: unlike("j0") })); return { settings: { requireApiKey: true }, steps: ["deepgram", "local-device"].map((id) => node(get(`/v1/audio/voices?provider=${id}`, FAR))) }; });
 
   // ── reading aloud ─────────────────────────────────────────────────────────
   const aloud = (model, more, query = "") => post(`/v1/audio/speech${query}`, { model, input: " Halo dunia ", ...more });

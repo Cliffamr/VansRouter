@@ -30,7 +30,7 @@ pub fn serves(provider: &str) -> bool {
 }
 
 /// `resolveDevinBin()`
-fn program() -> PathBuf {
+pub fn program() -> PathBuf {
     let env = |name: &str| js::env(name).map(|v| js::trim(&v).to_owned()).filter(|v| !v.is_empty());
     if let Some(own) = env("CLI_DEVIN_BIN") {
         return own.into();

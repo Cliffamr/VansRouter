@@ -65,6 +65,10 @@ export function install(home) {
   fs.symlinkSync(import.meta.filename, path.join(home, ".local/share/devin/bin/devin"));
 }
 
+if (process.argv[2] === "--version") {
+  say("  devin 1.2.3 \nlainnya\n");
+  process.exit(0);
+}
 if (process.argv[2] === "acp") {
   const heard = [];
   let model;
