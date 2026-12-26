@@ -1,0 +1,370 @@
+{
+ "base": [
+  "none",
+  "low",
+  "medium",
+  "high"
+ ],
+ "formatLevels": {
+  "openai": [
+   "none",
+   "minimal",
+   "low",
+   "medium",
+   "high",
+   "xhigh"
+  ],
+  "claude-adaptive": [
+   "none",
+   "low",
+   "medium",
+   "high",
+   "xhigh",
+   "max"
+  ],
+  "claude-budget": [
+   "none",
+   "low",
+   "medium",
+   "high",
+   "xhigh",
+   "max"
+  ],
+  "gemini-level": [
+   "minimal",
+   "low",
+   "medium",
+   "high"
+  ],
+  "gemini-budget": [
+   "none",
+   "low",
+   "medium",
+   "high"
+  ],
+  "zai": [
+   "none",
+   "thinking"
+  ],
+  "qwen": [
+   "none",
+   "low",
+   "medium",
+   "high"
+  ],
+  "kimi": [
+   "none",
+   "low",
+   "medium",
+   "high",
+   "max"
+  ],
+  "deepseek": [
+   "none",
+   "high",
+   "max"
+  ],
+  "commandcode": [
+   "none",
+   "low",
+   "medium",
+   "high",
+   "xhigh",
+   "max"
+  ],
+  "minimax": [
+   "none",
+   "thinking"
+  ],
+  "hunyuan": [
+   "none",
+   "low",
+   "medium",
+   "high"
+  ],
+  "step": [
+   "none",
+   "low",
+   "medium",
+   "high"
+  ],
+  "nous": [
+   "none",
+   "low",
+   "medium",
+   "high"
+  ]
+ },
+ "patterns": [
+  {
+   "pattern": "*gemini-4*",
+   "levels": [
+    "low",
+    "medium",
+    "high"
+   ]
+  },
+  {
+   "provider": "codex",
+   "pattern": "*gpt-5.6-sol*",
+   "levels": [
+    "none",
+    "minimal",
+    "low",
+    "medium",
+    "high",
+    "xhigh",
+    "max"
+   ]
+  },
+  {
+   "provider": "codex",
+   "pattern": "*gpt-5.6-terra*",
+   "levels": [
+    "none",
+    "minimal",
+    "low",
+    "medium",
+    "high",
+    "xhigh",
+    "max"
+   ]
+  },
+  {
+   "pattern": "*claude*4.6*",
+   "levels": [
+    "none",
+    "low",
+    "medium",
+    "high",
+    "max"
+   ]
+  },
+  {
+   "pattern": "*claude*4-6*",
+   "levels": [
+    "none",
+    "low",
+    "medium",
+    "high",
+    "max"
+   ]
+  },
+  {
+   "provider": "codex",
+   "pattern": "*gpt-6*",
+   "levels": [
+    "none",
+    "minimal",
+    "low",
+    "medium",
+    "high",
+    "xhigh",
+    "max"
+   ]
+  },
+  {
+   "provider": "codex",
+   "pattern": "*gpt-5.6-sol*",
+   "levels": [
+    "none",
+    "minimal",
+    "low",
+    "medium",
+    "high",
+    "xhigh",
+    "max",
+    "ultra"
+   ]
+  },
+  {
+   "provider": "codex",
+   "pattern": "*gpt-5.6-terra*",
+   "levels": [
+    "none",
+    "minimal",
+    "low",
+    "medium",
+    "high",
+    "xhigh",
+    "max",
+    "ultra"
+   ]
+  },
+  {
+   "provider": "codex",
+   "pattern": "*gpt-5.6-luna*",
+   "levels": [
+    "none",
+    "minimal",
+    "low",
+    "medium",
+    "high",
+    "xhigh",
+    "max"
+   ]
+  },
+  {
+   "pattern": "*gpt-5.6-sol*",
+   "levels": [
+    "none",
+    "minimal",
+    "low",
+    "medium",
+    "high",
+    "xhigh",
+    "max"
+   ]
+  },
+  {
+   "pattern": "*codex*",
+   "levels": [
+    "low",
+    "medium",
+    "high",
+    "xhigh"
+   ]
+  },
+  {
+   "pattern": "*mimo*v2.6*",
+   "levels": [
+    "none",
+    "low",
+    "medium",
+    "high",
+    "xhigh"
+   ]
+  },
+  {
+   "pattern": "*mimo*v2.5-pro*",
+   "levels": [
+    "none",
+    "low",
+    "medium",
+    "high",
+    "xhigh"
+   ]
+  },
+  {
+   "provider": "codebuddy-cn",
+   "pattern": "deepseek-v4-pro",
+   "levels": [
+    "low",
+    "high",
+    "xhigh"
+   ]
+  },
+  {
+   "provider": "codebuddy-cn",
+   "pattern": "deepseek-v4.1-flash",
+   "levels": [
+    "low",
+    "high",
+    "max"
+   ]
+  },
+  {
+   "provider": "codebuddy-intl",
+   "pattern": "deepseek-v4*",
+   "levels": [
+    "low",
+    "high",
+    "xhigh"
+   ]
+  },
+  {
+   "pattern": "*deepseek-v4.1-flash-free*",
+   "levels": [
+    "low",
+    "high",
+    "max"
+   ]
+  },
+  {
+   "pattern": "*deepseek-v4.*",
+   "levels": [
+    "none",
+    "low",
+    "medium",
+    "high",
+    "xhigh",
+    "max"
+   ]
+  },
+  {
+   "provider": "codebuddy-cn",
+   "pattern": "glm-5.3",
+   "levels": [
+    "low",
+    "high",
+    "max"
+   ]
+  },
+  {
+   "provider": "codebuddy-cn",
+   "pattern": "glm-5.3-flash",
+   "levels": [
+    "low",
+    "high",
+    "max"
+   ]
+  },
+  {
+   "provider": "codebuddy-cn",
+   "pattern": "glm-5.2",
+   "levels": [
+    "high",
+    "xhigh"
+   ]
+  },
+  {
+   "provider": "codebuddy-cn",
+   "pattern": "kimi-k2.8-preview",
+   "levels": [
+    "low",
+    "medium",
+    "high"
+   ]
+  },
+  {
+   "provider": "codebuddy-cn",
+   "pattern": "hy3*",
+   "levels": [
+    "low",
+    "high"
+   ]
+  },
+  {
+   "provider": "codebuddy-cn",
+   "pattern": "hy4*",
+   "levels": [
+    "high"
+   ]
+  },
+  {
+   "provider": "minimax-code",
+   "pattern": "MiniMax-M3",
+   "levels": [
+    "none",
+    "high"
+   ]
+  },
+  {
+   "provider": "minimax-code-global",
+   "pattern": "MiniMax-M3",
+   "levels": [
+    "none",
+    "high"
+   ]
+  }
+ ],
+ "fullLadder": [
+  "none",
+  "minimal",
+  "low",
+  "medium",
+  "high",
+  "xhigh",
+  "max"
+ ]
+}

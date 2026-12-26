@@ -1,0 +1,1518 @@
+{
+ "agentrouter": {
+  "serviceKinds": [
+   "llm"
+  ]
+ },
+ "anthropic": {
+  "serviceKinds": [
+   "llm",
+   "imageToText"
+  ]
+ },
+ "antigravity": {
+  "serviceKinds": [
+   "llm",
+   "image",
+   "webSearch"
+  ],
+  "searchViaChat": {
+   "defaultModel": "gemini-2.5-flash",
+   "endpoint": "https://daily-cloudcode-pa.googleapis.com/v1internal:generateContent",
+   "freeTier": "Free — Google Search grounding through an Antigravity OAuth account."
+  }
+ },
+ "assemblyai": {
+  "serviceKinds": [
+   "stt"
+  ],
+  "sttConfig": {
+   "baseUrl": "https://api.assemblyai.com/v2/transcript",
+   "authType": "apikey",
+   "authHeader": "authorization",
+   "format": "assemblyai"
+  }
+ },
+ "aws-polly": {
+  "serviceKinds": [
+   "tts"
+  ],
+  "ttsConfig": {
+   "baseUrl": "https://polly.{region}.amazonaws.com/v1/speech",
+   "authType": "apikey",
+   "authHeader": "aws-sigv4",
+   "format": "aws-polly",
+   "models": [
+    {
+     "id": "standard",
+     "name": "Standard"
+    },
+    {
+     "id": "neural",
+     "name": "Neural"
+    },
+    {
+     "id": "long-form",
+     "name": "Long-form"
+    },
+    {
+     "id": "generative",
+     "name": "Generative"
+    }
+   ]
+  }
+ },
+ "black-forest-labs": {
+  "serviceKinds": [
+   "image"
+  ],
+  "imageConfig": {
+   "baseUrl": "https://api.bfl.ai/v1"
+  }
+ },
+ "blackbox": {
+  "serviceKinds": [
+   "llm"
+  ]
+ },
+ "brave-search": {
+  "serviceKinds": [
+   "webSearch"
+  ],
+  "searchConfig": {
+   "baseUrl": "https://api.search.brave.com/res/v1",
+   "method": "GET",
+   "authType": "apikey",
+   "authHeader": "x-subscription-token",
+   "costPerQuery": 0.005,
+   "searchTypes": [
+    "web",
+    "news"
+   ],
+   "defaultMaxResults": 5,
+   "maxMaxResults": 20,
+   "timeoutMs": 10000
+  }
+ },
+ "byteplus": {
+  "serviceKinds": [
+   "llm"
+  ]
+ },
+ "cartesia": {
+  "serviceKinds": [
+   "tts"
+  ],
+  "ttsConfig": {
+   "baseUrl": "https://api.cartesia.ai/tts/bytes",
+   "authType": "apikey",
+   "authHeader": "x-api-key",
+   "format": "cartesia",
+   "models": [
+    {
+     "id": "sonic-2",
+     "name": "Sonic 2"
+    },
+    {
+     "id": "sonic-3",
+     "name": "Sonic 3"
+    }
+   ]
+  }
+ },
+ "cline": {
+  "modelsFetcher": {
+   "url": "https://api.cline.bot/api/v1/models",
+   "type": "openai"
+  }
+ },
+ "cloudflare-ai": {
+  "serviceKinds": [
+   "llm",
+   "image",
+   "systemone"
+  ],
+  "imageConfig": {
+   "baseUrl": "https://api.cloudflare.com/client/v4/accounts"
+  },
+  "systemoneConfig": {
+   "baseUrl": "https://api.cloudflare.com/client/v4/accounts/{accountId}/ai/run/{model}",
+   "authType": "apikey",
+   "authHeader": "bearer"
+  }
+ },
+ "codex": {
+  "serviceKinds": [
+   "llm",
+   "image",
+   "stt"
+  ],
+  "sttConfig": {
+   "baseUrl": "https://chatgpt.com/backend-api/transcribe",
+   "authType": "oauth",
+   "format": "codex-transcribe"
+  },
+  "imageConfig": {
+   "baseUrl": "https://chatgpt.com/backend-api/codex/images/generations"
+  }
+ },
+ "comfyui": {
+  "serviceKinds": [
+   "image"
+  ],
+  "imageConfig": {
+   "baseUrl": "http://localhost:8188"
+  }
+ },
+ "coqui": {
+  "serviceKinds": [
+   "tts"
+  ],
+  "ttsConfig": {
+   "baseUrl": "http://localhost:5002/api/tts",
+   "authType": "none",
+   "authHeader": "none",
+   "format": "coqui",
+   "models": [
+    {
+     "id": "tts_models/en/ljspeech/tacotron2-DDC",
+     "name": "Tacotron2 DDC (LJSpeech)"
+    }
+   ]
+  }
+ },
+ "deepgram": {
+  "serviceKinds": [
+   "stt"
+  ],
+  "sttConfig": {
+   "baseUrl": "https://api.deepgram.com/v1/listen",
+   "authType": "apikey",
+   "authHeader": "token",
+   "format": "deepgram"
+  }
+ },
+ "edge-tts": {
+  "serviceKinds": [
+   "tts"
+  ],
+  "ttsConfig": {
+   "baseUrl": "edge-tts",
+   "authType": "none",
+   "authHeader": "none",
+   "format": "edge-tts",
+   "models": []
+  },
+  "mediaPriority": 5
+ },
+ "elevenlabs": {
+  "serviceKinds": [
+   "tts",
+   "stt"
+  ],
+  "ttsConfig": {
+   "baseUrl": "https://api.elevenlabs.io/v1/text-to-speech",
+   "authType": "apikey",
+   "authHeader": "xi-api-key",
+   "format": "elevenlabs",
+   "models": [
+    {
+     "id": "eleven_multilingual_v2",
+     "name": "Eleven Multilingual v2"
+    },
+    {
+     "id": "eleven_turbo_v2_5",
+     "name": "Eleven Turbo v2.5"
+    }
+   ]
+  },
+  "sttConfig": {
+   "baseUrl": "https://api.elevenlabs.io/v1/speech-to-text",
+   "authType": "apikey",
+   "authHeader": "xi-api-key",
+   "format": "elevenlabs-stt",
+   "responseFormats": {
+    "segments": "seg_json",
+    "subtitles": "srt",
+    "captions": "vtt"
+   }
+  }
+ },
+ "exa": {
+  "serviceKinds": [
+   "webSearch",
+   "webFetch"
+  ],
+  "searchConfig": {
+   "baseUrl": "https://api.exa.ai/search",
+   "method": "POST",
+   "authType": "apikey",
+   "authHeader": "bearer",
+   "costPerQuery": 0.007,
+   "searchTypes": [
+    "web",
+    "news"
+   ],
+   "exaSearchTypes": [
+    "instant",
+    "fast",
+    "auto",
+    "deep-lite",
+    "deep",
+    "deep-reasoning"
+   ],
+   "defaultMaxResults": 5,
+   "maxMaxResults": 100,
+   "timeoutMs": 10000
+  },
+  "fetchConfig": {
+   "baseUrl": "https://api.exa.ai/contents",
+   "method": "POST",
+   "authType": "apikey",
+   "authHeader": "x-api-key",
+   "costPerQuery": 0.001,
+   "formats": [
+    "text",
+    "markdown"
+   ],
+   "maxCharacters": 100000,
+   "timeoutMs": 15000
+  }
+ },
+ "fal-ai": {
+  "serviceKinds": [
+   "image"
+  ],
+  "imageConfig": {
+   "baseUrl": "https://queue.fal.run"
+  }
+ },
+ "firecrawl": {
+  "serviceKinds": [
+   "webFetch"
+  ],
+  "fetchConfig": {
+   "baseUrl": "https://api.firecrawl.dev/v1/scrape",
+   "method": "POST",
+   "authType": "apikey",
+   "authHeader": "bearer",
+   "costPerQuery": 0.002,
+   "formats": [
+    "markdown",
+    "html",
+    "text"
+   ],
+   "maxCharacters": 200000,
+   "timeoutMs": 30000
+  }
+ },
+ "fireworks": {
+  "serviceKinds": [
+   "llm",
+   "embedding"
+  ],
+  "embeddingConfig": {
+   "baseUrl": "https://api.fireworks.ai/inference/v1/embeddings"
+  }
+ },
+ "gemini": {
+  "serviceKinds": [
+   "llm",
+   "embedding",
+   "image",
+   "imageToText",
+   "webSearch",
+   "tts",
+   "stt"
+  ],
+  "ttsConfig": {
+   "baseUrl": "https://generativelanguage.googleapis.com/v1beta/models",
+   "authType": "apikey",
+   "authHeader": "key",
+   "format": "gemini-tts"
+  },
+  "sttConfig": {
+   "baseUrl": "https://generativelanguage.googleapis.com/v1beta/models",
+   "authType": "apikey",
+   "authHeader": "key",
+   "format": "gemini-stt"
+  },
+  "embeddingConfig": {
+   "baseUrl": "https://generativelanguage.googleapis.com/v1beta/models",
+   "authType": "apikey",
+   "authHeader": "key"
+  },
+  "imageConfig": {
+   "baseUrl": "https://generativelanguage.googleapis.com/v1beta/models"
+  },
+  "searchViaChat": {
+   "defaultModel": "gemini-2.5-flash",
+   "endpoint": "https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent",
+   "pricingUrl": "https://ai.google.dev/pricing",
+   "freeTier": "Free tier: 15 RPM, 1M tokens/day on gemini-2.5-flash via AI Studio."
+  },
+  "mediaPriority": 1
+ },
+ "github": {
+  "serviceKinds": [
+   "llm",
+   "embedding"
+  ],
+  "embeddingConfig": {
+   "baseUrl": "https://api.githubcopilot.com/embeddings",
+   "authType": "apikey",
+   "authHeader": "bearer"
+  }
+ },
+ "glm": {
+  "serviceKinds": [
+   "llm",
+   "webSearch"
+  ],
+  "searchConfig": {
+   "baseUrl": "https://api.z.ai/api/mcp/web_search_prime/mcp",
+   "method": "POST",
+   "authType": "apikey",
+   "authHeader": "bearer",
+   "costPerQuery": 0,
+   "searchTypes": [
+    "web"
+   ],
+   "defaultMaxResults": 5,
+   "maxMaxResults": 50,
+   "timeoutMs": 10000
+  }
+ },
+ "google-pse": {
+  "serviceKinds": [
+   "webSearch"
+  ],
+  "searchConfig": {
+   "baseUrl": "https://www.googleapis.com/customsearch/v1",
+   "method": "GET",
+   "authType": "apikey",
+   "authHeader": "key",
+   "costPerQuery": 0.005,
+   "searchTypes": [
+    "web",
+    "news"
+   ],
+   "defaultMaxResults": 5,
+   "maxMaxResults": 10,
+   "timeoutMs": 10000
+  }
+ },
+ "google-tts": {
+  "serviceKinds": [
+   "tts"
+  ],
+  "ttsConfig": {
+   "baseUrl": "google-tts",
+   "authType": "none",
+   "authHeader": "none",
+   "format": "google-tts",
+   "models": []
+  },
+  "mediaPriority": 5
+ },
+ "groq": {
+  "serviceKinds": [
+   "llm",
+   "imageToText",
+   "stt"
+  ],
+  "sttConfig": {
+   "baseUrl": "https://api.groq.com/openai/v1/audio/transcriptions",
+   "authType": "apikey",
+   "authHeader": "bearer",
+   "format": "openai"
+  }
+ },
+ "huggingface": {
+  "serviceKinds": [
+   "image",
+   "stt"
+  ],
+  "sttConfig": {
+   "baseUrl": "https://router.huggingface.co/hf-inference/models",
+   "authType": "apikey",
+   "authHeader": "bearer",
+   "format": "huggingface-asr"
+  },
+  "imageConfig": {
+   "baseUrl": "https://router.huggingface.co",
+   "modelMap": {
+    "black-forest-labs/FLUX.1-schnell": "fal-ai/fal-ai/flux/schnell",
+    "black-forest-labs/FLUX.1-dev": "fal-ai/fal-ai/flux/dev",
+    "black-forest-labs/FLUX.1-Krea-dev": "fal-ai/fal-ai/flux/krea",
+    "black-forest-labs/FLUX.1-Kontext-dev": {
+     "path": "fal-ai/fal-ai/flux-kontext/dev",
+     "task": "image-to-image"
+    },
+    "black-forest-labs/FLUX.2-dev": {
+     "path": "fal-ai/fal-ai/flux-2/edit",
+     "task": "image-to-image"
+    },
+    "black-forest-labs/FLUX.2-klein-9B": {
+     "path": "fal-ai/fal-ai/flux-2/klein/9b/edit",
+     "task": "image-to-image"
+    },
+    "black-forest-labs/FLUX.2-klein-4B": {
+     "path": "fal-ai/fal-ai/flux-2/klein/4b/distilled/edit",
+     "task": "image-to-image"
+    },
+    "black-forest-labs/FLUX.2-klein-base-9B": {
+     "path": "fal-ai/fal-ai/flux-2/klein/9b/base/edit",
+     "task": "image-to-image"
+    },
+    "black-forest-labs/FLUX.2-klein-base-4B": {
+     "path": "fal-ai/fal-ai/flux-2/klein/4b/base/edit",
+     "task": "image-to-image"
+    },
+    "stabilityai/stable-diffusion-xl-base-1.0": "fal-ai/fal-ai/fast-sdxl",
+    "stabilityai/stable-diffusion-3.5-large": "fal-ai/fal-ai/stable-diffusion-v35-large",
+    "stabilityai/stable-diffusion-3.5-large-turbo": "fal-ai/fal-ai/stable-diffusion-v35-large/turbo",
+    "Qwen/Qwen-Image": "fal-ai/fal-ai/qwen-image",
+    "Qwen/Qwen-Image-2512": "fal-ai/fal-ai/qwen-image-2512",
+    "Qwen/Qwen-Image-Edit": {
+     "path": "fal-ai/fal-ai/qwen-image-edit",
+     "task": "image-to-image"
+    },
+    "Qwen/Qwen-Image-Edit-2509": {
+     "path": "fal-ai/fal-ai/qwen-image-edit-2509",
+     "task": "image-to-image"
+    },
+    "Qwen/Qwen-Image-Edit-2511": {
+     "path": "fal-ai/fal-ai/qwen-image-edit-plus",
+     "task": "image-to-image"
+    },
+    "ideogram-ai/ideogram-4-fp8": "fal-ai/ideogram/v4",
+    "tencent/HunyuanImage-3.0": "fal-ai/fal-ai/hunyuan-image/v3/text-to-image",
+    "Tongyi-MAI/Z-Image-Turbo": "fal-ai/fal-ai/z-image/turbo",
+    "krea/Krea-2-Turbo": "fal-ai/fal-ai/krea-2/turbo",
+    "HiDream-ai/HiDream-I1-Fast": "fal-ai/fal-ai/hidream-i1-fast",
+    "playgroundai/playground-v2.5-1024px-aesthetic": "fal-ai/fal-ai/playground-v25"
+   }
+  },
+  "hiddenKinds": [
+   "tts"
+  ]
+ },
+ "inworld": {
+  "serviceKinds": [
+   "tts"
+  ],
+  "ttsConfig": {
+   "baseUrl": "https://api.inworld.ai/tts/v1/voice",
+   "authType": "apikey",
+   "authHeader": "basic",
+   "format": "inworld",
+   "models": [
+    {
+     "id": "inworld-tts-1.5-mini",
+     "name": "Inworld TTS 1.5 Mini ($0.01/min)"
+    },
+    {
+     "id": "inworld-tts-1.5-max",
+     "name": "Inworld TTS 1.5 Max ($0.025/min)"
+    }
+   ]
+  }
+ },
+ "jina-ai": {
+  "serviceKinds": [
+   "embedding"
+  ],
+  "embeddingConfig": {
+   "baseUrl": "https://api.jina.ai/v1/embeddings",
+   "authType": "apikey",
+   "authHeader": "bearer",
+   "models": [
+    {
+     "id": "jina-embeddings-v3",
+     "name": "Jina Embeddings v3",
+     "dimensions": 1024
+    },
+    {
+     "id": "jina-embeddings-v2-base-en",
+     "name": "Jina Embeddings v2 Base EN",
+     "dimensions": 768
+    },
+    {
+     "id": "jina-embeddings-v2-base-code",
+     "name": "Jina Embeddings v2 Base Code",
+     "dimensions": 768
+    }
+   ]
+  }
+ },
+ "jina-reader": {
+  "serviceKinds": [
+   "webFetch"
+  ],
+  "fetchConfig": {
+   "baseUrl": "https://r.jina.ai",
+   "method": "GET",
+   "authType": "apikey",
+   "authHeader": "bearer",
+   "costPerQuery": 0,
+   "formats": [
+    "markdown",
+    "text",
+    "html"
+   ],
+   "maxCharacters": 200000,
+   "timeoutMs": 30000
+  }
+ },
+ "kilocode": {
+  "modelsFetcher": {
+   "url": "https://api.kilo.ai/api/gateway/models",
+   "type": "openrouter-free"
+  }
+ },
+ "kimchi": {
+  "serviceKinds": [
+   "llm",
+   "webSearch"
+  ],
+  "searchConfig": {
+   "baseUrl": "https://llm.kimchi.dev/v1/search",
+   "authType": "apikey",
+   "authHeader": "bearer",
+   "format": "openai",
+   "timeoutMs": 25000
+  }
+ },
+ "kimi": {
+  "serviceKinds": [
+   "llm",
+   "webSearch"
+  ],
+  "searchViaChat": {
+   "defaultModel": "kimi-k3",
+   "endpoint": "https://api.moonshot.cn/v1/chat/completions",
+   "pricingUrl": "https://platform.kimi.ai/docs/pricing/chat"
+  }
+ },
+ "linkup": {
+  "serviceKinds": [
+   "webSearch"
+  ],
+  "searchConfig": {
+   "baseUrl": "https://api.linkup.so/v1/search",
+   "method": "POST",
+   "authType": "apikey",
+   "authHeader": "bearer",
+   "costPerQuery": 0.005,
+   "searchTypes": [
+    "web"
+   ],
+   "defaultMaxResults": 5,
+   "maxMaxResults": 50,
+   "timeoutMs": 10000
+  }
+ },
+ "local-device": {
+  "serviceKinds": [
+   "tts"
+  ],
+  "ttsConfig": {
+   "baseUrl": "local-device",
+   "authType": "none",
+   "authHeader": "none",
+   "format": "local-device",
+   "models": []
+  },
+  "mediaPriority": 5
+ },
+ "mimo-free": {
+  "modelsFetcher": {
+   "url": "https://models.dev/api.json",
+   "type": "mimo-free"
+  }
+ },
+ "minimax-cn": {
+  "serviceKinds": [
+   "llm",
+   "tts"
+  ],
+  "ttsConfig": {
+   "baseUrl": "https://api.minimaxi.com/v1/t2a_v2",
+   "authType": "apikey",
+   "authHeader": "bearer",
+   "format": "minimax-tts"
+  }
+ },
+ "minimax": {
+  "serviceKinds": [
+   "llm",
+   "image",
+   "imageToText",
+   "webSearch",
+   "tts"
+  ],
+  "ttsConfig": {
+   "baseUrl": "https://api.minimax.io/v1/t2a_v2",
+   "authType": "apikey",
+   "authHeader": "bearer",
+   "format": "minimax-tts"
+  },
+  "imageConfig": {
+   "baseUrl": "https://api.minimaxi.com/v1/images/generations"
+  },
+  "searchViaChat": {
+   "defaultModel": "MiniMax-M2.7",
+   "endpoint": "https://api.minimaxi.com/v1/text/chatcompletion_v2",
+   "pricingUrl": "https://www.minimaxi.com/document/price"
+  }
+ },
+ "mistral": {
+  "serviceKinds": [
+   "llm",
+   "imageToText",
+   "embedding"
+  ],
+  "embeddingConfig": {
+   "baseUrl": "https://api.mistral.ai/v1/embeddings",
+   "authType": "apikey",
+   "authHeader": "bearer"
+  }
+ },
+ "nanobanana": {
+  "serviceKinds": [
+   "image"
+  ],
+  "imageConfig": {
+   "baseUrl": "https://api.nanobananaapi.ai/api/v1/nanobanana/generate",
+   "pollUrl": "https://api.nanobananaapi.ai/api/v1/nanobanana/record-info"
+  }
+ },
+ "nebius": {
+  "serviceKinds": [
+   "llm",
+   "embedding"
+  ],
+  "embeddingConfig": {
+   "baseUrl": "https://api.tokenfactory.nebius.com/v1/embeddings"
+  }
+ },
+ "nvidia": {
+  "serviceKinds": [
+   "llm",
+   "embedding"
+  ],
+  "embeddingConfig": {
+   "baseUrl": "https://integrate.api.nvidia.com/v1/embeddings",
+   "authType": "apikey",
+   "authHeader": "bearer"
+  },
+  "modelsFetcher": {
+   "url": "https://integrate.api.nvidia.com/v1/models",
+   "type": "nvidia-free"
+  }
+ },
+ "ollama-local": {
+  "serviceKinds": [
+   "llm",
+   "systemone",
+   "tts",
+   "embedding"
+  ],
+  "ttsConfig": {
+   "baseUrl": "http://localhost:11434/v1/audio/speech",
+   "path": "/v1/audio/speech",
+   "defaultModel": "phonon",
+   "authType": "apikey",
+   "format": "openai"
+  },
+  "embeddingConfig": {
+   "baseUrl": "http://localhost:11434/v1/embeddings",
+   "path": "/v1/embeddings",
+   "authType": "none"
+  },
+  "systemoneConfig": {
+   "baseUrl": "http://localhost:11434/v1/systemone",
+   "path": "/v1/systemone"
+  }
+ },
+ "ollama": {
+  "serviceKinds": [
+   "llm",
+   "webFetch",
+   "systemone"
+  ],
+  "fetchConfig": {
+   "baseUrl": "https://ollama.com/api/web_fetch",
+   "method": "POST",
+   "authType": "apikey",
+   "authHeader": "bearer",
+   "formats": [
+    "markdown"
+   ],
+   "maxCharacters": 200000,
+   "timeoutMs": 30000
+  },
+  "systemoneConfig": {
+   "baseUrl": "https://ollama.com/v1/systemone",
+   "authType": "apikey",
+   "authHeader": "bearer"
+  }
+ },
+ "openai": {
+  "serviceKinds": [
+   "llm",
+   "embedding",
+   "tts",
+   "stt",
+   "image",
+   "imageToText",
+   "webSearch"
+  ],
+  "ttsConfig": {
+   "baseUrl": "https://api.openai.com/v1/audio/speech",
+   "authType": "apikey",
+   "authHeader": "bearer",
+   "format": "openai",
+   "defaultModel": "gpt-4o-mini-tts"
+  },
+  "sttConfig": {
+   "baseUrl": "https://api.openai.com/v1/audio/transcriptions",
+   "authType": "apikey",
+   "authHeader": "bearer",
+   "format": "openai"
+  },
+  "embeddingConfig": {
+   "baseUrl": "https://api.openai.com/v1/embeddings",
+   "authType": "apikey",
+   "authHeader": "bearer"
+  },
+  "imageConfig": {
+   "baseUrl": "https://api.openai.com/v1/images/generations"
+  },
+  "searchViaChat": {
+   "defaultModel": "gpt-4o-mini",
+   "pricingUrl": "https://openai.com/api/pricing"
+  }
+ },
+ "opencode-go": {
+  "modelsFetcher": {
+   "url": "https://opencode.ai/inference/go/v1/models",
+   "type": "opencode-go"
+  }
+ },
+ "opencode": {
+  "serviceKinds": [
+   "llm",
+   "systemone"
+  ],
+  "systemoneConfig": {
+   "baseUrl": "https://opencode.ai/zen/v1/systemone",
+   "headers": {
+    "x-opencode-client": "desktop",
+    "User-Agent": "opencode/1.18.31"
+   }
+  },
+  "modelsFetcher": {
+   "url": "https://opencode.ai/zen/v1/models",
+   "type": "opencode-free"
+  }
+ },
+ "opencode-zen": {
+  "serviceKinds": [
+   "llm",
+   "systemone"
+  ],
+  "systemoneConfig": {
+   "baseUrl": "https://opencode.ai/zen/v1/systemone",
+   "headers": {
+    "x-opencode-client": "desktop",
+    "User-Agent": "opencode/1.18.31"
+   }
+  }
+ },
+ "openrouter": {
+  "serviceKinds": [
+   "llm",
+   "embedding",
+   "tts",
+   "imageToText",
+   "video",
+   "systemone"
+  ],
+  "ttsConfig": {
+   "baseUrl": "https://openrouter.ai/api/v1/chat/completions",
+   "defaultModel": "openai/gpt-4o-mini-tts",
+   "headers": {
+    "HTTP-Referer": "https://endpoint-proxy.local",
+    "X-Title": "Endpoint Proxy"
+   }
+  },
+  "embeddingConfig": {
+   "baseUrl": "https://openrouter.ai/api/v1/embeddings",
+   "authType": "apikey",
+   "authHeader": "bearer",
+   "headers": {
+    "HTTP-Referer": "https://endpoint-proxy.local",
+    "X-Title": "Endpoint Proxy"
+   }
+  },
+  "imageConfig": {
+   "baseUrl": "https://openrouter.ai/api/v1/images/generations",
+   "headers": {
+    "HTTP-Referer": "https://endpoint-proxy.local",
+    "X-Title": "Endpoint Proxy"
+   }
+  },
+  "videoConfig": {
+   "baseUrl": "https://openrouter.ai/api/v1/videos",
+   "headers": {
+    "HTTP-Referer": "https://endpoint-proxy.local",
+    "X-Title": "Endpoint Proxy"
+   }
+  },
+  "systemoneConfig": {
+   "baseUrl": "https://openrouter.ai/api/v1/systemone",
+   "headers": {
+    "HTTP-Referer": "https://endpoint-proxy.local",
+    "X-Title": "Endpoint Proxy"
+   }
+  },
+  "modelsFetcher": {
+   "url": "https://openrouter.ai/api/v1/models",
+   "type": "openrouter-free"
+  }
+ },
+ "perplexity-agent": {
+  "serviceKinds": [
+   "llm",
+   "webSearch"
+  ],
+  "searchViaChat": {
+   "defaultModel": "perplexity/sonar",
+   "endpoint": "https://api.perplexity.ai/v1/responses",
+   "pricingUrl": "https://docs.perplexity.ai/docs/agent-api/models"
+  },
+  "modelsFetcher": {
+   "url": "https://api.perplexity.ai/v1/models",
+   "type": "openai"
+  }
+ },
+ "perplexity": {
+  "serviceKinds": [
+   "llm",
+   "webSearch"
+  ],
+  "searchViaChat": {
+   "defaultModel": "sonar",
+   "endpoint": "https://api.perplexity.ai/chat/completions",
+   "pricingUrl": "https://docs.perplexity.ai/guides/pricing"
+  }
+ },
+ "playht": {
+  "serviceKinds": [
+   "tts"
+  ],
+  "ttsConfig": {
+   "baseUrl": "https://api.play.ht/api/v2/tts/stream",
+   "authType": "apikey",
+   "authHeader": "playht",
+   "format": "playht",
+   "models": [
+    {
+     "id": "PlayDialog",
+     "name": "PlayDialog"
+    },
+    {
+     "id": "Play3.0-mini",
+     "name": "Play 3.0 Mini"
+    }
+   ]
+  }
+ },
+ "recraft": {
+  "serviceKinds": [
+   "image"
+  ],
+  "imageConfig": {
+   "baseUrl": "https://external.api.recraft.ai/v1/images/generations"
+  }
+ },
+ "runwayml": {
+  "serviceKinds": [
+   "image"
+  ],
+  "imageConfig": {
+   "baseUrl": "https://api.dev.runwayml.com/v1"
+  }
+ },
+ "sdwebui": {
+  "serviceKinds": [
+   "image"
+  ],
+  "imageConfig": {
+   "baseUrl": "http://localhost:7860/sdapi/v1/txt2img"
+  }
+ },
+ "searchapi": {
+  "serviceKinds": [
+   "webSearch"
+  ],
+  "searchConfig": {
+   "baseUrl": "https://www.searchapi.io/api/v1/search",
+   "method": "GET",
+   "authType": "apikey",
+   "authHeader": "api_key",
+   "costPerQuery": 0.004,
+   "searchTypes": [
+    "web",
+    "news"
+   ],
+   "defaultMaxResults": 5,
+   "maxMaxResults": 100,
+   "timeoutMs": 10000
+  }
+ },
+ "searxng": {
+  "serviceKinds": [
+   "webSearch"
+  ],
+  "searchConfig": {
+   "baseUrl": "http://127.0.0.1:8888/search",
+   "method": "GET",
+   "authType": "none",
+   "authHeader": "none",
+   "costPerQuery": 0,
+   "searchTypes": [
+    "web",
+    "news"
+   ],
+   "defaultMaxResults": 5,
+   "maxMaxResults": 50,
+   "timeoutMs": 10000
+  }
+ },
+ "serper": {
+  "serviceKinds": [
+   "webSearch"
+  ],
+  "searchConfig": {
+   "baseUrl": "https://google.serper.dev",
+   "method": "POST",
+   "authType": "apikey",
+   "authHeader": "x-api-key",
+   "costPerQuery": 0.001,
+   "searchTypes": [
+    "web",
+    "news"
+   ],
+   "defaultMaxResults": 5,
+   "maxMaxResults": 100,
+   "timeoutMs": 10000
+  }
+ },
+ "stability-ai": {
+  "serviceKinds": [
+   "image"
+  ],
+  "imageConfig": {
+   "baseUrl": "https://api.stability.ai/v2beta/stable-image/generate"
+  }
+ },
+ "tavily": {
+  "serviceKinds": [
+   "webSearch",
+   "webFetch"
+  ],
+  "searchConfig": {
+   "baseUrl": "https://api.tavily.com/search",
+   "method": "POST",
+   "authType": "apikey",
+   "authHeader": "bearer",
+   "costPerQuery": 0.008,
+   "searchTypes": [
+    "web",
+    "news"
+   ],
+   "defaultMaxResults": 5,
+   "maxMaxResults": 20,
+   "timeoutMs": 10000
+  },
+  "fetchConfig": {
+   "baseUrl": "https://api.tavily.com/extract",
+   "method": "POST",
+   "authType": "apikey",
+   "authHeader": "bearer",
+   "costPerQuery": 0.008,
+   "formats": [
+    "markdown",
+    "text"
+   ],
+   "maxCharacters": 100000,
+   "timeoutMs": 15000
+  }
+ },
+ "together": {
+  "serviceKinds": [
+   "llm",
+   "embedding"
+  ],
+  "embeddingConfig": {
+   "baseUrl": "https://api.together.xyz/v1/embeddings"
+  }
+ },
+ "topaz": {
+  "serviceKinds": [
+   "image"
+  ]
+ },
+ "tortoise": {
+  "serviceKinds": [
+   "tts"
+  ],
+  "ttsConfig": {
+   "baseUrl": "http://localhost:5000/api/tts",
+   "authType": "none",
+   "authHeader": "none",
+   "format": "tortoise",
+   "models": [
+    {
+     "id": "tortoise-v2",
+     "name": "Tortoise v2"
+    }
+   ]
+  }
+ },
+ "venice": {
+  "serviceKinds": [
+   "llm",
+   "embedding",
+   "image"
+  ],
+  "embeddingConfig": {
+   "baseUrl": "https://api.venice.ai/api/v1/embeddings",
+   "authType": "apikey",
+   "authHeader": "bearer"
+  },
+  "imageConfig": {
+   "baseUrl": "https://api.venice.ai/api/v1/images/generations"
+  },
+  "modelsFetcher": {
+   "url": "https://api.venice.ai/api/v1/models",
+   "type": "openai"
+  }
+ },
+ "vercel-ai-gateway": {
+  "serviceKinds": [
+   "llm",
+   "embedding",
+   "image",
+   "imageToText",
+   "webSearch"
+  ],
+  "embeddingConfig": {
+   "baseUrl": "https://ai-gateway.vercel.sh/v1/embeddings"
+  },
+  "imageConfig": {
+   "baseUrl": "https://ai-gateway.vercel.sh/v1/images/generations"
+  },
+  "searchViaChat": {
+   "defaultModel": "openai/gpt-4o-mini",
+   "pricingUrl": "https://vercel.com/docs/ai-gateway/pricing"
+  },
+  "modelsFetcher": {
+   "url": "https://ai-gateway.vercel.sh/v1/models",
+   "type": "openai"
+  }
+ },
+ "vertex": {
+  "serviceKinds": [
+   "llm",
+   "imageToText",
+   "video"
+  ],
+  "videoConfig": {
+   "baseUrl": "https://aiplatform.googleapis.com"
+  }
+ },
+ "voyage-ai": {
+  "serviceKinds": [
+   "embedding"
+  ],
+  "embeddingConfig": {
+   "baseUrl": "https://api.voyageai.com/v1/embeddings"
+  }
+ },
+ "xai": {
+  "serviceKinds": [
+   "llm",
+   "imageToText",
+   "webSearch",
+   "image",
+   "video"
+  ],
+  "imageConfig": {
+   "baseUrl": "https://api.x.ai/v1/images/generations",
+   "bodyFields": [
+    "model",
+    "prompt",
+    "n",
+    "response_format"
+   ]
+  },
+  "videoConfig": {
+   "baseUrl": "https://api.x.ai/v1/videos"
+  },
+  "searchViaChat": {
+   "defaultModel": "grok-4.20-reasoning",
+   "endpoint": "https://api.x.ai/v1/responses",
+   "pricingUrl": "https://x.ai/api#pricing"
+  }
+ },
+ "xiaomi-mimo": {
+  "serviceKinds": [
+   "llm",
+   "tts"
+  ],
+  "ttsConfig": {
+   "baseUrl": "https://api.xiaomimimo.com/v1/chat/completions",
+   "authType": "apikey",
+   "authHeader": "bearer",
+   "format": "xiaomi-mimo-tts"
+  }
+ },
+ "youcom": {
+  "serviceKinds": [
+   "webSearch"
+  ],
+  "searchConfig": {
+   "baseUrl": "https://ydc-index.io/v1/search",
+   "method": "GET",
+   "authType": "apikey",
+   "authHeader": "x-api-key",
+   "costPerQuery": 0.005,
+   "searchTypes": [
+    "web",
+    "news"
+   ],
+   "defaultMaxResults": 5,
+   "maxMaxResults": 100,
+   "timeoutMs": 10000
+  }
+ },
+ "a6api": {
+  "serviceKinds": [
+   "llm",
+   "embedding",
+   "image"
+  ],
+  "embeddingConfig": {
+   "baseUrl": "https://a6api.com/v1/embeddings",
+   "authType": "apikey",
+   "authHeader": "bearer"
+  },
+  "imageConfig": {
+   "baseUrl": "https://a6api.com/v1/images/generations"
+  },
+  "modelsFetcher": {
+   "url": "https://a6api.com/v1/models",
+   "type": "openai"
+  }
+ },
+ "zenmux": {
+  "serviceKinds": [
+   "llm",
+   "embedding",
+   "image"
+  ],
+  "embeddingConfig": {
+   "baseUrl": "https://zenmux.ai/v1/embeddings",
+   "authType": "apikey",
+   "authHeader": "bearer"
+  },
+  "imageConfig": {
+   "baseUrl": "https://zenmux.ai/v1/images/generations"
+  },
+  "modelsFetcher": {
+   "url": "https://zenmux.ai/v1/models",
+   "type": "openai"
+  }
+ },
+ "tokenrouter": {
+  "serviceKinds": [
+   "llm",
+   "embedding",
+   "image"
+  ],
+  "embeddingConfig": {
+   "baseUrl": "https://api.tokenrouter.com/v1/embeddings",
+   "authType": "apikey",
+   "authHeader": "bearer"
+  },
+  "imageConfig": {
+   "baseUrl": "https://api.tokenrouter.com/v1/images/generations"
+  },
+  "modelsFetcher": {
+   "url": "https://api.tokenrouter.com/v1/models",
+   "type": "openai"
+  }
+ },
+ "fish-audio": {
+  "serviceKinds": [
+   "tts"
+  ],
+  "ttsConfig": {
+   "baseUrl": "https://api.fish.audio/v1/tts",
+   "authType": "apikey",
+   "authHeader": "bearer",
+   "format": "fish-audio",
+   "models": [
+    {
+     "id": "s2.1-pro-free",
+     "name": "S2.1 Pro Free"
+    },
+    {
+     "id": "s2.1-pro",
+     "name": "S2.1 Pro"
+    },
+    {
+     "id": "s2-pro",
+     "name": "S2 Pro"
+    },
+    {
+     "id": "s1",
+     "name": "S1"
+    }
+   ]
+  }
+ },
+ "xquik": {
+  "serviceKinds": [
+   "webSearch"
+  ],
+  "searchConfig": {
+   "baseUrl": "https://xquik.com/api/v1/x/tweets/search",
+   "validateUrl": "https://xquik.com/api/v1/credits",
+   "method": "GET",
+   "authType": "apikey",
+   "authHeader": "x-api-key",
+   "searchTypes": [
+    "x"
+   ],
+   "defaultMaxResults": 5,
+   "maxMaxResults": 100,
+   "timeoutMs": 10000,
+   "creditsPerResult": 1
+  }
+ },
+ "ollama-search": {
+  "serviceKinds": [
+   "webSearch"
+  ],
+  "searchConfig": {
+   "baseUrl": "https://ollama.com/api/web_search",
+   "method": "POST",
+   "authType": "apikey",
+   "authHeader": "bearer",
+   "costPerQuery": 0,
+   "searchTypes": [
+    "web"
+   ],
+   "defaultMaxResults": 5,
+   "maxMaxResults": 10,
+   "timeoutMs": 10000
+  }
+ },
+ "selfhosted-embedding": {
+  "serviceKinds": [
+   "embedding"
+  ],
+  "embeddingConfig": {
+   "baseUrl": "http://localhost:8080/v1/embeddings",
+   "authType": "apikey",
+   "authHeader": "bearer"
+  }
+ },
+ "selfhosted-stt": {
+  "serviceKinds": [
+   "stt"
+  ],
+  "sttConfig": {
+   "baseUrl": "http://localhost:8080/v1/audio/transcriptions",
+   "authType": "apikey",
+   "authHeader": "bearer",
+   "format": "openai"
+  }
+ },
+ "selfhosted-tts": {
+  "serviceKinds": [
+   "tts"
+  ],
+  "ttsConfig": {
+   "baseUrl": "http://localhost:8880",
+   "defaultModel": "kokoro",
+   "authType": "apikey",
+   "format": "openai-speech"
+  }
+ },
+ "tokenharbor": {
+  "serviceKinds": [
+   "llm",
+   "image"
+  ],
+  "imageConfig": {
+   "baseUrl": "https://tokenharbor.ai/v1/images/generations"
+  },
+  "modelsFetcher": {
+   "url": "https://tokenharbor.ai/v1/models",
+   "type": "openai"
+  }
+ },
+ "meta": {
+  "serviceKinds": [
+   "llm",
+   "image",
+   "stt"
+  ],
+  "sttConfig": {
+   "baseUrl": "https://api.meta.ai/v1/audio/transcriptions"
+  },
+  "imageConfig": {
+   "baseUrl": "https://api.meta.ai/v1/images/generations"
+  },
+  "modelsFetcher": {
+   "url": "https://api.meta.ai/v1/models",
+   "type": "openai"
+  }
+ },
+ "dahl": {
+  "modelsFetcher": {
+   "url": "https://inference.dahl.global/v1/models",
+   "type": "openai"
+  }
+ },
+ "bai": {
+  "modelsFetcher": {
+   "url": "https://api.b.ai/v1/models",
+   "type": "openai"
+  }
+ },
+ "tinyfish": {
+  "serviceKinds": [
+   "webSearch",
+   "webFetch"
+  ],
+  "searchConfig": {
+   "baseUrl": "https://api.search.tinyfish.ai",
+   "validateUrl": "https://api.search.tinyfish.ai/usage?limit=1",
+   "method": "GET",
+   "authType": "apikey",
+   "authHeader": "x-api-key",
+   "costPerQuery": 0,
+   "searchTypes": [
+    "web",
+    "news",
+    "research_paper"
+   ],
+   "defaultMaxResults": 5,
+   "maxMaxResults": 10,
+   "timeoutMs": 10000
+  },
+  "fetchConfig": {
+   "baseUrl": "https://api.fetch.tinyfish.ai",
+   "method": "POST",
+   "authType": "apikey",
+   "authHeader": "x-api-key",
+   "costPerQuery": 0,
+   "formats": [
+    "markdown",
+    "html"
+   ],
+   "maxCharacters": 100000,
+   "timeoutMs": 150000
+  }
+ },
+ "v1m": {
+  "serviceKinds": [
+   "systemone"
+  ],
+  "systemoneConfig": {
+   "baseUrl": "https://v1m.ir/v1/systemone",
+   "authType": "apikey",
+   "authHeader": "bearer"
+  }
+ },
+ "minimax-code": {
+  "modelsFetcher": {
+   "url": "https://agent.minimax.cn/mavis/api/v1/models?region=cn&buildEnv=prod",
+   "type": "minimax-code"
+  }
+ },
+ "minimax-code-global": {
+  "modelsFetcher": {
+   "url": "https://agent.minimax.io/mavis/api/v1/models?region=en&buildEnv=prod",
+   "type": "minimax-code"
+  }
+ },
+ "sensenova": {
+  "serviceKinds": [
+   "llm",
+   "image",
+   "imageToText"
+  ],
+  "imageConfig": {
+   "baseUrl": "https://token.sensenova.cn/v1/images/generations",
+   "bodyFields": [
+    "model",
+    "prompt",
+    "n",
+    "size",
+    "output_format",
+    "response_format",
+    "watermark",
+    "prompt_extend"
+   ]
+  }
+ },
+ "nace": {
+  "serviceKinds": [
+   "systemone"
+  ],
+  "systemoneConfig": {
+   "baseUrl": "https://console.nace.ai/v1/systemone",
+   "path": "/v1/systemone",
+   "authType": "apikey",
+   "authHeader": "bearer"
+  }
+ },
+ "sensenova-intl": {
+  "serviceKinds": [
+   "llm",
+   "image",
+   "imageToText"
+  ],
+  "imageConfig": {
+   "baseUrl": "https://token.sensenova.ai/v1/images/generations",
+   "bodyFields": [
+    "model",
+    "prompt",
+    "n",
+    "size",
+    "output_format",
+    "response_format",
+    "watermark",
+    "prompt_extend"
+   ]
+  }
+ },
+ "nous": {
+  "serviceKinds": [
+   "llm",
+   "imageToText"
+  ],
+  "modelsFetcher": {
+   "url": "https://inference-api.nousresearch.com/v1/models",
+   "type": "nous-free"
+  }
+ }
+}

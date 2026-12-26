@@ -84,6 +84,8 @@ README1.md
 # =============================================================================
 *.db
 data/
+# Tables generated from the JS source; the Rust build reads them.
+!rust/crates/core/data/
 
 # =============================================================================
 # Misc exclusions

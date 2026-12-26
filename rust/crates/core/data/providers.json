@@ -1,0 +1,1554 @@
+{
+ "agentrouter": {
+  "baseUrl": "https://agentrouter.org/v1/messages",
+  "format": "claude",
+  "timeoutMs": 600000,
+  "auth": {
+   "apiKey": {
+    "header": "x-api-key",
+    "scheme": "raw"
+   }
+  },
+  "forceStream": true,
+  "preserveAccept": true,
+  "retry": {
+   "429": {
+    "attempts": 3,
+    "delayMs": 500
+   },
+   "502": {
+    "attempts": 3,
+    "delayMs": 500
+   },
+   "503": {
+    "attempts": 3,
+    "delayMs": 1000
+   }
+  }
+ },
+ "ai21": {
+  "baseUrl": "https://api.ai21.com/studio/v1/chat/completions",
+  "validateUrl": "https://api.ai21.com/studio/v1/models",
+  "format": "openai"
+ },
+ "alibaba": {
+  "baseUrl": "https://dashscope-intl.aliyuncs.com/compatible-mode/v1/chat/completions",
+  "validateUrl": "https://dashscope-intl.aliyuncs.com/compatible-mode/v1/models",
+  "format": "openai"
+ },
+ "alicode-intl": {
+  "baseUrl": "https://coding-intl.dashscope.aliyuncs.com/v1/chat/completions",
+  "quirks": {
+   "preserveCacheControl": true
+  },
+  "format": "openai",
+  "headers": {}
+ },
+ "alicode": {
+  "baseUrl": "https://coding.dashscope.aliyuncs.com/v1/chat/completions",
+  "quirks": {
+   "preserveCacheControl": true
+  },
+  "format": "openai",
+  "headers": {}
+ },
+ "anthropic": {
+  "baseUrl": "https://api.anthropic.com/v1/messages",
+  "format": "claude",
+  "headers": {
+   "anthropic-version": "2023-06-01",
+   "Anthropic-Beta": "claude-code-20250219,interleaved-thinking-2025-05-14"
+  }
+ },
+ "antigravity": {
+  "baseUrls": [
+   "https://daily-cloudcode-pa.googleapis.com"
+  ],
+  "format": "antigravity",
+  "retry": {
+   "429": {
+    "attempts": 3
+   },
+   "500": {
+    "attempts": 3
+   },
+   "503": {
+    "attempts": 3
+   }
+  },
+  "usage": {
+   "quotaApiUrl": "https://daily-cloudcode-pa.googleapis.com/v1internal:fetchAvailableModels",
+   "quotaSummaryApiUrl": "https://daily-cloudcode-pa.googleapis.com/v1internal:retrieveUserQuotaSummary",
+   "loadProjectApiUrl": "https://cloudcode-pa.googleapis.com/v1internal:loadCodeAssist",
+   "tokenUrl": "https://oauth2.googleapis.com/token"
+  },
+  "clientId": "1071006060591-tmhssin2h21lcre235vtolojh4g403ep.apps.googleusercontent.com",
+  "tokenUrl": "https://oauth2.googleapis.com/token"
+ },
+ "assemblyai": {
+  "baseUrl": "https://api.assemblyai.com/v1/audio/transcriptions",
+  "validateUrl": "https://api.assemblyai.com/v1/account",
+  "format": "openai"
+ },
+ "azure": {
+  "baseUrl": "",
+  "format": "openai",
+  "headers": {}
+ },
+ "baseten": {
+  "baseUrl": "https://inference.baseten.co/v1/chat/completions",
+  "validateUrl": "https://inference.baseten.co/v1/models",
+  "format": "openai"
+ },
+ "blackbox": {
+  "baseUrl": "https://api.blackbox.ai/v1/chat/completions",
+  "thinkingFormat": "openai",
+  "format": "openai"
+ },
+ "byteplus": {
+  "baseUrl": "https://ark.ap-southeast.bytepluses.com/api/coding/v3/chat/completions",
+  "format": "openai",
+  "headers": {}
+ },
+ "bytez": {
+  "baseUrl": "https://api.bytez.com/models/v2/openai/v1/chat/completions",
+  "validateUrl": "https://api.bytez.com/models/v2/openai/v1/models",
+  "format": "openai"
+ },
+ "cerebras": {
+  "baseUrl": "https://api.cerebras.ai/v1/chat/completions",
+  "validateUrl": "https://api.cerebras.ai/v1/models",
+  "quirks": {
+   "dropClientMetadata": true
+  },
+  "format": "openai"
+ },
+ "chutes": {
+  "baseUrl": "https://llm.chutes.ai/v1/chat/completions",
+  "validateUrl": "https://llm.chutes.ai/v1/models",
+  "format": "openai"
+ },
+ "claude": {
+  "baseUrl": "https://api.anthropic.com/v1/messages",
+  "format": "claude",
+  "urlSuffix": "?beta=true",
+  "quirks": {
+   "cloakToolsOnOAuth": true
+  },
+  "auth": {
+   "apiKey": {
+    "header": "x-api-key",
+    "scheme": "raw"
+   },
+   "oauth": {
+    "header": "Authorization",
+    "scheme": "bearer"
+   },
+   "hooks": [
+    "claudeOverlay"
+   ]
+  },
+  "usage": {
+   "oauthUrl": "https://api.anthropic.com/api/oauth/usage",
+   "orgUrl": "https://api.anthropic.com/v1/organizations/{org_id}/usage",
+   "settingsUrl": "https://api.anthropic.com/v1/settings",
+   "profileUrl": "https://api.anthropic.com/api/oauth/profile",
+   "resetUrl": "https://api.anthropic.com/api/organizations/{org_id}/reset_rate_limits"
+  },
+  "clientId": "9d1c250a-e61b-44d9-88ed-5944d1962f5e",
+  "tokenUrl": "https://api.anthropic.com/v1/oauth/token"
+ },
+ "cline": {
+  "baseUrl": "https://api.cline.bot/api/v1/chat/completions",
+  "quirks": {
+   "clineEnvelope": true
+  },
+  "tokenUrl": "https://api.cline.bot/api/v1/auth/token",
+  "refreshUrl": "https://api.cline.bot/api/v1/auth/refresh",
+  "auth": {
+   "combined": true,
+   "header": "Authorization",
+   "scheme": "bearer",
+   "hooks": [
+    "clineHeaders"
+   ]
+  },
+  "format": "openai",
+  "headers": {
+   "HTTP-Referer": "https://cline.bot",
+   "X-Title": "Cline"
+  }
+ },
+ "clinepass": {
+  "baseUrl": "https://api.cline.bot/api/v1/chat/completions",
+  "thinkingFormat": "openai",
+  "quirks": {
+   "clineEnvelope": true
+  },
+  "usage": {
+   "url": "https://api.cline.bot/api/v1/users/me/plan/usage-limits"
+  },
+  "auth": {
+   "combined": true,
+   "header": "Authorization",
+   "scheme": "bearer"
+  },
+  "format": "openai",
+  "headers": {
+   "HTTP-Referer": "https://cline.bot",
+   "X-Title": "Cline"
+  }
+ },
+ "cloudflare-ai": {
+  "baseUrl": "https://api.cloudflare.com/client/v4/accounts/{accountId}/ai/v1/chat/completions",
+  "thinkingFormat": "openai",
+  "format": "openai"
+ },
+ "codebuddy-cn": {
+  "baseUrl": "https://copilot.tencent.com/v2/chat/completions",
+  "forceStream": true,
+  "thinkingFormat": "openai",
+  "auth": {
+   "combined": true,
+   "header": "Authorization",
+   "scheme": "bearer",
+   "hooks": [
+    "codebuddyHeaders"
+   ]
+  },
+  "usage": {
+   "url": "https://copilot.tencent.com/v2/billing/meter/get-user-resource"
+  },
+  "format": "openai",
+  "tokenUrl": "https://copilot.tencent.com/v2/plugin/auth/token",
+  "refreshUrl": "https://copilot.tencent.com/v2/plugin/auth/token/refresh"
+ },
+ "codestral": {
+  "baseUrl": "https://codestral.mistral.ai/v1/chat/completions",
+  "validateUrl": "https://codestral.mistral.ai/v1/models",
+  "quirks": {
+   "dropClientMetadata": true
+  },
+  "format": "openai"
+ },
+ "codex": {
+  "baseUrl": "https://chatgpt.com/backend-api/codex/responses",
+  "format": "openai-responses",
+  "forceStream": true,
+  "cliVersion": "0.167.1",
+  "usage": {
+   "url": "https://chatgpt.com/backend-api/wham/usage",
+   "resetCreditsUrl": "https://chatgpt.com/backend-api/wham/rate-limit-reset-credits",
+   "resetCreditsConsumeUrl": "https://chatgpt.com/backend-api/wham/rate-limit-reset-credits/consume"
+  },
+  "clientId": "app_EMoamEEZ73f0CkXaXp7hrann",
+  "tokenUrl": "https://auth.openai.com/oauth/token",
+  "headers": {
+   "originator": "codex_cli_rs",
+   "User-Agent": "codex_cli_rs/0.167.1",
+   "version": "0.167.1"
+  }
+ },
+ "cohere": {
+  "baseUrl": "https://api.cohere.ai/v1/chat/completions",
+  "validateUrl": "https://api.cohere.ai/v1/models",
+  "format": "openai"
+ },
+ "commandcode": {
+  "baseUrl": "https://api.commandcode.ai/alpha/generate",
+  "format": "commandcode",
+  "forceStream": true,
+  "headers": {
+   "x-command-code-version": "0.25.7",
+   "x-cli-environment": "cli",
+   "x-cli-surface": "cli"
+  }
+ },
+ "cursor": {
+  "baseUrl": "https://api2.cursor.sh",
+  "chatPath": "/aiserver.v1.ChatService/StreamUnifiedChatWithTools",
+  "format": "cursor",
+  "clientVersion": "3.13.25",
+  "usage": {
+   "url": "https://api2.cursor.sh/aiserver.v1.DashboardService/GetCurrentPeriodUsage",
+   "planInfoUrl": "https://api2.cursor.sh/aiserver.v1.DashboardService/GetPlanInfo",
+   "authUsageUrl": "https://api2.cursor.sh/auth/usage"
+  },
+  "headers": {
+   "connect-accept-encoding": "gzip",
+   "connect-protocol-version": "1",
+   "Content-Type": "application/connect+proto",
+   "User-Agent": "connect-es/1.6.1"
+  }
+ },
+ "databricks": {
+  "baseUrl": "https://adb-0000000000000000.0.azuredatabricks.net/serving-endpoints",
+  "validateUrl": "https://adb-0000000000000000.0.azuredatabricks.net/serving-endpoints",
+  "format": "openai"
+ },
+ "deepgram": {
+  "baseUrl": "https://api.deepgram.com/v1/listen",
+  "format": "openai"
+ },
+ "deepinfra": {
+  "baseUrl": "https://api.deepinfra.com/v1/openai/chat/completions",
+  "validateUrl": "https://api.deepinfra.com/v1/openai/models",
+  "format": "openai"
+ },
+ "deepseek": {
+  "baseUrl": "https://api.deepseek.com/chat/completions",
+  "validateUrl": "https://api.deepseek.com/models",
+  "reasoningInject": {
+   "scope": "all"
+  },
+  "quirks": {
+   "claudeSupportedToolTypes": [
+    "web_search_20250305",
+    "web_search_20260209"
+   ]
+  },
+  "format": "openai",
+  "transports": [
+   {
+    "format": "openai",
+    "baseUrl": "https://api.deepseek.com/chat/completions",
+    "auth": {
+     "combined": true,
+     "header": "Authorization",
+     "scheme": "bearer"
+    }
+   },
+   {
+    "format": "claude",
+    "baseUrl": "https://api.deepseek.com/anthropic/v1/messages",
+    "headers": {
+     "Anthropic-Version": "2023-06-01",
+     "Anthropic-Beta": "claude-code-20250219,interleaved-thinking-2025-05-14"
+    },
+    "auth": {
+     "combined": true,
+     "header": "x-api-key",
+     "scheme": "raw"
+    }
+   }
+  ]
+ },
+ "featherless": {
+  "baseUrl": "https://api.featherless.ai/v1/chat/completions",
+  "validateUrl": "https://api.featherless.ai/v1/models",
+  "format": "openai"
+ },
+ "fireworks": {
+  "baseUrl": "https://api.fireworks.ai/inference/v1/chat/completions",
+  "validateUrl": "https://api.fireworks.ai/inference/v1/models",
+  "format": "openai"
+ },
+ "friendliai": {
+  "baseUrl": "https://api.friendli.ai/serverless/v1/chat/completions",
+  "validateUrl": "https://api.friendli.ai/serverless/v1/models",
+  "format": "openai"
+ },
+ "galadriel": {
+  "baseUrl": "https://api.galadriel.ai/v1/chat/completions",
+  "validateUrl": "https://api.galadriel.ai/v1/models",
+  "format": "openai"
+ },
+ "gemini-cli": {
+  "baseUrl": "https://cloudcode-pa.googleapis.com/v1internal",
+  "format": "gemini-cli",
+  "cliVersion": "0.34.0",
+  "apiClient": "google-genai-sdk/1.41.0 gl-node/v22.19.0",
+  "usage": {
+   "quotaUrl": "https://cloudcode-pa.googleapis.com/v1internal:retrieveUserQuota",
+   "loadCodeAssistUrl": "https://cloudcode-pa.googleapis.com/v1internal:loadCodeAssist"
+  },
+  "clientId": "681255809395-oo8ft2oprdrnp9e3aqf6av3hmdib135j.apps.googleusercontent.com",
+  "tokenUrl": "https://oauth2.googleapis.com/token"
+ },
+ "gemini": {
+  "baseUrl": "https://generativelanguage.googleapis.com/v1beta/models",
+  "format": "gemini",
+  "clientId": "681255809395-oo8ft2oprdrnp9e3aqf6av3hmdib135j.apps.googleusercontent.com",
+  "auth": {
+   "apiKey": {
+    "header": "x-goog-api-key",
+    "scheme": "raw"
+   },
+   "oauth": {
+    "header": "Authorization",
+    "scheme": "bearer"
+   }
+  }
+ },
+ "gigachat": {
+  "baseUrl": "https://gigachat.devices.sberbank.ru/api/v1",
+  "validateUrl": "https://gigachat.devices.sberbank.ru/api/v1",
+  "format": "openai"
+ },
+ "github": {
+  "baseUrl": "https://api.githubcopilot.com/chat/completions",
+  "responsesUrl": "https://api.githubcopilot.com/responses",
+  "copilot": {
+   "vscodeVersion": "1.110.0",
+   "chatVersion": "0.38.0",
+   "userAgent": "GitHubCopilotChat/0.38.0",
+   "apiVersion": "2025-04-01"
+  },
+  "usage": {
+   "url": "https://api.github.com/copilot_internal/user"
+  },
+  "format": "openai",
+  "clientId": "Iv1.b507a08c87ecfe98",
+  "tokenUrl": "https://github.com/login/oauth/access_token",
+  "headers": {
+   "copilot-integration-id": "vscode-chat",
+   "editor-version": "vscode/1.110.0",
+   "editor-plugin-version": "copilot-chat/0.38.0",
+   "user-agent": "GitHubCopilotChat/0.38.0",
+   "openai-intent": "conversation-panel",
+   "x-github-api-version": "2025-04-01",
+   "x-vscode-user-agent-library-version": "electron-fetch",
+   "X-Initiator": "user",
+   "Accept": "application/json",
+   "Content-Type": "application/json"
+  }
+ },
+ "gitlab": {
+  "baseUrl": "https://gitlab.com/api/v4/chat/completions",
+  "auth": {
+   "combined": true,
+   "header": "Authorization",
+   "scheme": "bearer"
+  },
+  "format": "openai",
+  "tokenUrl": "https://gitlab.com/oauth/token",
+  "refreshUrl": "https://gitlab.com/oauth/token"
+ },
+ "glm-cn": {
+  "baseUrl": "https://open.bigmodel.cn/api/coding/paas/v4/chat/completions",
+  "usage": {
+   "url": "https://open.bigmodel.cn/api/monitor/usage/quota/limit"
+  },
+  "format": "openai",
+  "headers": {}
+ },
+ "glm": {
+  "baseUrl": "https://api.z.ai/api/anthropic/v1/messages",
+  "format": "claude",
+  "urlSuffix": "?beta=true",
+  "auth": {
+   "combined": true,
+   "header": "x-api-key",
+   "scheme": "raw"
+  },
+  "usage": {
+   "url": "https://api.z.ai/api/monitor/usage/quota/limit"
+  },
+  "transports": [
+   {
+    "format": "openai",
+    "baseUrl": "https://api.z.ai/api/coding/paas/v4/chat/completions",
+    "auth": {
+     "combined": true,
+     "header": "Authorization",
+     "scheme": "bearer"
+    }
+   },
+   {
+    "format": "claude",
+    "baseUrl": "https://api.z.ai/api/anthropic/v1/messages",
+    "urlSuffix": "?beta=true",
+    "headers": {
+     "Anthropic-Version": "2023-06-01",
+     "Anthropic-Beta": "claude-code-20250219,interleaved-thinking-2025-05-14"
+    },
+    "auth": {
+     "combined": true,
+     "header": "x-api-key",
+     "scheme": "raw"
+    }
+   }
+  ],
+  "headers": {
+   "Anthropic-Version": "2023-06-01",
+   "Anthropic-Beta": "claude-code-20250219,interleaved-thinking-2025-05-14"
+  }
+ },
+ "grok-cli": {
+  "baseUrl": "https://cli-chat-proxy.grok.com/v1/responses",
+  "format": "openai-responses",
+  "forceStream": true,
+  "modelsUrl": "https://cli-chat-proxy.grok.com/v1/models",
+  "userUrl": "https://cli-chat-proxy.grok.com/v1/user",
+  "billingUrl": "https://cli-chat-proxy.grok.com/v1/billing",
+  "clientVersion": "1.0.44",
+  "clientIdentifier": "grok-shell",
+  "tokenAuth": "xai-grok-cli",
+  "usage": {
+   "url": "https://cli-chat-proxy.grok.com/v1/billing?format=credits",
+   "userUrl": "https://cli-chat-proxy.grok.com/v1/user?include=subscription"
+  },
+  "retry": {
+   "429": {
+    "attempts": 2,
+    "delayMs": 2000
+   },
+   "502": {
+    "attempts": 2,
+    "delayMs": 1500
+   },
+   "503": {
+    "attempts": 2,
+    "delayMs": 1500
+   }
+  },
+  "clientId": "b1a00492-073a-47ea-816f-4c329264a828",
+  "tokenUrl": "https://auth.x.ai/oauth2/token",
+  "refreshUrl": "https://auth.x.ai/oauth2/token",
+  "headers": {
+   "User-Agent": "grok-shell/1.0.44 (linux; x86_64)",
+   "x-grok-client-identifier": "grok-shell",
+   "x-grok-client-version": "1.0.44"
+  }
+ },
+ "grok-web": {
+  "baseUrl": "https://grok.com/rest/app-chat/conversations/new",
+  "format": "grok-web",
+  "authType": "cookie"
+ },
+ "groq": {
+  "baseUrl": "https://api.groq.com/openai/v1/chat/completions",
+  "validateUrl": "https://api.groq.com/openai/v1/models",
+  "format": "openai"
+ },
+ "heroku": {
+  "baseUrl": "https://us.inference.heroku.com/v1/chat/completions",
+  "validateUrl": "https://us.inference.heroku.com/v1/models",
+  "format": "openai"
+ },
+ "hyperbolic": {
+  "baseUrl": "https://api.hyperbolic.xyz/v1/chat/completions",
+  "validateUrl": "https://api.hyperbolic.xyz/v1/models",
+  "format": "openai"
+ },
+ "iflow": {
+  "baseUrl": "https://apis.iflow.cn/v1/chat/completions",
+  "thinkingFormat": "openai",
+  "format": "openai",
+  "clientId": "10009311001",
+  "tokenUrl": "https://iflow.cn/oauth/token",
+  "headers": {
+   "User-Agent": "iFlow-Cli"
+  }
+ },
+ "kilocode": {
+  "baseUrl": "https://api.kilo.ai/api/openrouter/chat/completions",
+  "auth": {
+   "combined": true,
+   "header": "Authorization",
+   "scheme": "bearer",
+   "hooks": [
+    "kilocodeOrg"
+   ]
+  },
+  "format": "openai",
+  "headers": {}
+ },
+ "kimchi": {
+  "baseUrl": "https://llm.kimchi.dev/openai/v1/chat/completions",
+  "format": "openai",
+  "timeoutMs": 20000,
+  "auth": {
+   "apiKey": {
+    "header": "Authorization",
+    "scheme": "bearer",
+    "hooks": [
+     "kimchiHeaders"
+    ]
+   },
+   "oauth": {
+    "header": "Authorization",
+    "scheme": "bearer",
+    "hooks": [
+     "kimchiHeaders"
+    ]
+   }
+  },
+  "forceStream": false,
+  "preserveAccept": true,
+  "retry": {
+   "429": {
+    "attempts": 3,
+    "delayMs": 500
+   },
+   "502": {
+    "attempts": 1,
+    "delayMs": 500
+   },
+   "503": {
+    "attempts": 3,
+    "delayMs": 1000
+   }
+  },
+  "headers": {
+   "Accept": "text/event-stream,application/json"
+  }
+ },
+ "kimi": {
+  "baseUrl": "https://api.kimi.com/coding/v1/messages",
+  "format": "claude",
+  "urlSuffix": "?beta=true",
+  "clientId": "17e5f671-d194-4dfb-9706-5516cb48c098",
+  "tokenUrl": "https://auth.kimi.com/api/oauth/token",
+  "refreshUrl": "https://auth.kimi.com/api/oauth/token",
+  "auth": {
+   "combined": true,
+   "header": "x-api-key",
+   "scheme": "raw",
+   "hooks": [
+    "kimiHeaders"
+   ]
+  },
+  "transports": [
+   {
+    "format": "openai",
+    "baseUrl": "https://api.kimi.com/coding/v1/chat/completions",
+    "auth": {
+     "combined": true,
+     "header": "Authorization",
+     "scheme": "bearer",
+     "hooks": [
+      "kimiHeaders"
+     ]
+    }
+   },
+   {
+    "format": "claude",
+    "baseUrl": "https://api.kimi.com/coding/v1/messages",
+    "urlSuffix": "?beta=true",
+    "headers": {
+     "Anthropic-Version": "2023-06-01",
+     "Anthropic-Beta": "claude-code-20250219,interleaved-thinking-2025-05-14"
+    },
+    "auth": {
+     "combined": true,
+     "header": "x-api-key",
+     "scheme": "raw",
+     "hooks": [
+      "kimiHeaders"
+     ]
+    }
+   },
+   {
+    "format": "openai-responses",
+    "baseUrl": "https://api.kimi.com/coding/v1/responses",
+    "auth": {
+     "combined": true,
+     "header": "Authorization",
+     "scheme": "bearer",
+     "hooks": [
+      "kimiHeaders"
+     ]
+    }
+   }
+  ],
+  "headers": {
+   "Anthropic-Version": "2023-06-01",
+   "Anthropic-Beta": "claude-code-20250219,interleaved-thinking-2025-05-14"
+  }
+ },
+ "kiro": {
+  "baseUrl": "https://runtime.us-east-1.kiro.dev/generateAssistantResponse",
+  "baseUrls": [
+   "https://runtime.us-east-1.kiro.dev/generateAssistantResponse",
+   "https://codewhisperer.us-east-1.amazonaws.com/generateAssistantResponse",
+   "https://q.us-east-1.amazonaws.com/generateAssistantResponse"
+  ],
+  "format": "kiro",
+  "retry": {
+   "429": 0
+  },
+  "tokenUrl": "https://prod.us-east-1.auth.desktop.kiro.dev/refreshToken",
+  "authUrl": "https://prod.us-east-1.auth.desktop.kiro.dev",
+  "usage": {
+   "cwHost": "https://codewhisperer.us-east-1.amazonaws.com",
+   "qHost": "https://q.us-east-1.amazonaws.com",
+   "limitsPath": "/getUsageLimits"
+  },
+  "headers": {
+   "Content-Type": "application/json",
+   "Accept": "application/vnd.amazon.eventstream",
+   "X-Amz-Target": "AmazonCodeWhispererStreamingService.GenerateAssistantResponse",
+   "User-Agent": "AWS-SDK-JS/3.0.0 kiro-ide/1.0.0",
+   "X-Amz-User-Agent": "aws-sdk-js/3.0.0 kiro-ide/1.0.0"
+  }
+ },
+ "llamagate": {
+  "baseUrl": "https://llamagate.ai/v1/chat/completions",
+  "validateUrl": "https://llamagate.ai/v1/models",
+  "format": "openai"
+ },
+ "mimo-free": {
+  "baseUrl": "https://api.xiaomimimo.com/api/free-ai/openai/chat",
+  "noAuth": true,
+  "format": "openai"
+ },
+ "minimax-cn": {
+  "baseUrl": "https://api.minimaxi.com/anthropic/v1/messages",
+  "format": "claude",
+  "urlSuffix": "?beta=true",
+  "quirks": {
+   "dropOutputConfig": true,
+   "requireClaudeToolType": true
+  },
+  "reasoningInject": {
+   "scope": "all"
+  },
+  "auth": {
+   "combined": true,
+   "header": "x-api-key",
+   "scheme": "raw"
+  },
+  "usage": {
+   "urls": [
+    "https://www.minimaxi.com/v1/api/openplatform/coding_plan/remains",
+    "https://api.minimaxi.com/v1/api/openplatform/coding_plan/remains"
+   ]
+  },
+  "transports": [
+   {
+    "format": "openai",
+    "baseUrl": "https://api.minimaxi.com/v1/chat/completions",
+    "auth": {
+     "combined": true,
+     "header": "Authorization",
+     "scheme": "bearer"
+    }
+   },
+   {
+    "format": "claude",
+    "baseUrl": "https://api.minimaxi.com/anthropic/v1/messages",
+    "urlSuffix": "?beta=true",
+    "headers": {
+     "Anthropic-Version": "2023-06-01",
+     "Anthropic-Beta": "claude-code-20250219,interleaved-thinking-2025-05-14"
+    },
+    "auth": {
+     "combined": true,
+     "header": "x-api-key",
+     "scheme": "raw"
+    }
+   }
+  ],
+  "headers": {
+   "Anthropic-Version": "2023-06-01",
+   "Anthropic-Beta": "claude-code-20250219,interleaved-thinking-2025-05-14"
+  }
+ },
+ "minimax": {
+  "baseUrl": "https://api.minimax.io/anthropic/v1/messages",
+  "format": "claude",
+  "urlSuffix": "?beta=true",
+  "quirks": {
+   "dropOutputConfig": true,
+   "requireClaudeToolType": true
+  },
+  "reasoningInject": {
+   "scope": "all"
+  },
+  "auth": {
+   "combined": true,
+   "header": "x-api-key",
+   "scheme": "raw"
+  },
+  "usage": {
+   "urls": [
+    "https://www.minimax.io/v1/token_plan/remains",
+    "https://api.minimax.io/v1/api/openplatform/coding_plan/remains"
+   ]
+  },
+  "transports": [
+   {
+    "format": "openai",
+    "baseUrl": "https://api.minimax.io/v1/chat/completions",
+    "auth": {
+     "combined": true,
+     "header": "Authorization",
+     "scheme": "bearer"
+    }
+   },
+   {
+    "format": "claude",
+    "baseUrl": "https://api.minimax.io/anthropic/v1/messages",
+    "urlSuffix": "?beta=true",
+    "headers": {
+     "Anthropic-Version": "2023-06-01",
+     "Anthropic-Beta": "claude-code-20250219,interleaved-thinking-2025-05-14"
+    },
+    "auth": {
+     "combined": true,
+     "header": "x-api-key",
+     "scheme": "raw"
+    }
+   }
+  ],
+  "headers": {
+   "Anthropic-Version": "2023-06-01",
+   "Anthropic-Beta": "claude-code-20250219,interleaved-thinking-2025-05-14"
+  }
+ },
+ "mistral": {
+  "baseUrl": "https://api.mistral.ai/v1/chat/completions",
+  "validateUrl": "https://api.mistral.ai/v1/models",
+  "quirks": {
+   "dropClientMetadata": true
+  },
+  "format": "openai"
+ },
+ "mmf": {
+  "baseUrl": "https://api.xiaomimimo.com/api/free-ai/openai/chat",
+  "noAuth": true,
+  "format": "openai"
+ },
+ "nanobanana": {
+  "baseUrl": "https://api.nanobananaapi.ai/v1/chat/completions",
+  "validateUrl": "https://api.nanobananaapi.ai/v1/models",
+  "format": "openai"
+ },
+ "nanogpt": {
+  "baseUrl": "https://nano-gpt.com/api/v1/chat/completions",
+  "validateUrl": "https://nano-gpt.com/api/v1/models",
+  "format": "openai"
+ },
+ "nebius": {
+  "baseUrl": "https://api.studio.nebius.ai/v1/chat/completions",
+  "validateUrl": "https://api.studio.nebius.ai/v1/models",
+  "format": "openai"
+ },
+ "nscale": {
+  "baseUrl": "https://inference.api.nscale.com/v1/chat/completions",
+  "validateUrl": "https://inference.api.nscale.com/v1/models",
+  "format": "openai"
+ },
+ "nvidia": {
+  "baseUrl": "https://integrate.api.nvidia.com/v1/chat/completions",
+  "validateUrl": "https://integrate.api.nvidia.com/v1/models",
+  "timeoutMs": 90000,
+  "quirks": {
+   "dropClientMetadata": true
+  },
+  "format": "openai"
+ },
+ "ollama-local": {
+  "baseUrl": "http://localhost:11434/api/chat",
+  "format": "ollama"
+ },
+ "ollama": {
+  "baseUrl": "https://ollama.com/api/chat",
+  "validateUrl": "https://ollama.com/api/tags",
+  "format": "ollama"
+ },
+ "openai": {
+  "baseUrl": "https://api.openai.com/v1/chat/completions",
+  "forceStream": true,
+  "format": "openai"
+ },
+ "opencode-go": {
+  "baseUrl": "https://opencode.ai/inference/go/openai/v1/chat/completions",
+  "quirks": {
+   "requiresInlineImages": true
+  },
+  "usage": {
+   "url": "https://opencode.ai/inference/go/v1/usage"
+  },
+  "format": "openai",
+  "transports": [
+   {
+    "format": "openai",
+    "baseUrl": "https://opencode.ai/inference/go/openai/v1/chat/completions",
+    "auth": {
+     "combined": true,
+     "header": "Authorization",
+     "scheme": "bearer"
+    }
+   },
+   {
+    "format": "claude",
+    "baseUrl": "https://opencode.ai/inference/go/anthropic/v1/messages",
+    "auth": {
+     "combined": true,
+     "header": "x-api-key",
+     "scheme": "raw",
+     "anthropicVersion": true
+    },
+    "thinkingFormat": "claude-adaptive"
+   },
+   {
+    "format": "openai-responses",
+    "baseUrl": "https://opencode.ai/inference/go/openai/v1/responses",
+    "auth": {
+     "combined": true,
+     "header": "Authorization",
+     "scheme": "bearer"
+    },
+    "thinkingFormat": "openai-responses"
+   }
+  ],
+  "headers": {}
+ },
+ "opencode": {
+  "retry": {
+   "429": {
+    "attempts": 0
+   },
+   "502": {
+    "attempts": 0
+   },
+   "503": {
+    "attempts": 0
+   },
+   "504": {
+    "attempts": 0
+   }
+  },
+  "baseUrl": "https://opencode.ai",
+  "noAuth": true,
+  "forceStream": true,
+  "quirks": {
+   "requiresInlineImages": true
+  },
+  "reasoningInject": {
+   "scope": "all"
+  },
+  "format": "openai"
+ },
+ "opencode-zen": {
+  "baseUrl": "https://opencode.ai/zen/v1/chat/completions",
+  "forceStream": true,
+  "usage": {
+   "url": "https://opencode.ai/zen/v1/usage"
+  },
+  "format": "openai",
+  "transports": [
+   {
+    "format": "openai",
+    "baseUrl": "https://opencode.ai/zen/v1/chat/completions",
+    "auth": {
+     "combined": true,
+     "header": "Authorization",
+     "scheme": "bearer"
+    }
+   },
+   {
+    "format": "claude",
+    "baseUrl": "https://opencode.ai/zen/v1/messages",
+    "auth": {
+     "combined": true,
+     "header": "x-api-key",
+     "scheme": "raw",
+     "anthropicVersion": true
+    }
+   },
+   {
+    "format": "openai-responses",
+    "baseUrl": "https://opencode.ai/zen/v1/responses",
+    "auth": {
+     "combined": true,
+     "header": "Authorization",
+     "scheme": "bearer"
+    }
+   }
+  ],
+  "headers": {}
+ },
+ "openrouter": {
+  "baseUrl": "https://openrouter.ai/api/v1/chat/completions",
+  "thinkingFormat": "openai",
+  "format": "openai",
+  "headers": {
+   "HTTP-Referer": "https://endpoint-proxy.local",
+   "X-Title": "Endpoint Proxy"
+  }
+ },
+ "ovhcloud": {
+  "baseUrl": "https://oai.endpoints.kepler.ai.cloud.ovh.net/v1/chat/completions",
+  "validateUrl": "https://oai.endpoints.kepler.ai.cloud.ovh.net/v1/models",
+  "format": "openai"
+ },
+ "perplexity-agent": {
+  "baseUrl": "https://api.perplexity.ai/v1/responses",
+  "validateUrl": "https://api.perplexity.ai/v1/models",
+  "format": "openai-responses"
+ },
+ "perplexity-web": {
+  "baseUrl": "https://www.perplexity.ai/rest/sse/perplexity_ask",
+  "format": "perplexity-web",
+  "authType": "cookie"
+ },
+ "perplexity": {
+  "baseUrl": "https://api.perplexity.ai/chat/completions",
+  "validateUrl": "https://api.perplexity.ai/models",
+  "format": "openai"
+ },
+ "predibase": {
+  "baseUrl": "https://serving.app.predibase.com/v1/chat/completions",
+  "validateUrl": "https://serving.app.predibase.com/v1/models",
+  "format": "openai"
+ },
+ "publicai": {
+  "baseUrl": "https://api.publicai.co/v1/chat/completions",
+  "validateUrl": "https://api.publicai.co/v1/models",
+  "format": "openai"
+ },
+ "qoder": {
+  "baseUrl": "https://api3.qoder.sh/algo/api/v2/service/pro/sse/agent_chat_generation",
+  "timeoutMs": 120000,
+  "stallTimeoutMs": 120000,
+  "usage": {
+   "url": "https://openapi.qoder.sh/api/v2/quota/usage"
+  },
+  "format": "openai",
+  "refreshUrl": "https://center.qoder.sh/algo/api/v3/user/refresh_token",
+  "headers": {}
+ },
+ "qwen": {
+  "baseUrl": "https://portal.qwen.ai/v1/chat/completions",
+  "format": "openai",
+  "clientId": "f0304373b74a44d2b584a3fb70ca9e56",
+  "tokenUrl": "https://chat.qwen.ai/api/v1/oauth2/token"
+ },
+ "sambanova": {
+  "baseUrl": "https://api.sambanova.ai/v1/chat/completions",
+  "validateUrl": "https://api.sambanova.ai/v1/models",
+  "format": "openai"
+ },
+ "siliconflow": {
+  "baseUrl": "https://api.siliconflow.com/v1/chat/completions",
+  "validateUrl": "https://api.siliconflow.com/v1/models",
+  "thinkingFormat": "openai",
+  "format": "openai"
+ },
+ "snowflake": {
+  "baseUrl": "https://{account}.snowflakecomputing.com/api/v2",
+  "validateUrl": "https://{account}.snowflakecomputing.com/api/v2",
+  "format": "openai"
+ },
+ "together": {
+  "baseUrl": "https://api.together.xyz/v1/chat/completions",
+  "validateUrl": "https://api.together.xyz/v1/models",
+  "format": "openai"
+ },
+ "upstage": {
+  "baseUrl": "https://api.upstage.ai/v1/chat/completions",
+  "validateUrl": "https://api.upstage.ai/v1/models",
+  "format": "openai"
+ },
+ "venice": {
+  "baseUrl": "https://api.venice.ai/api/v1/chat/completions",
+  "validateUrl": "https://api.venice.ai/api/v1/models",
+  "thinkingFormat": "openai",
+  "format": "openai"
+ },
+ "vercel-ai-gateway": {
+  "baseUrl": "https://ai-gateway.vercel.sh/v1/chat/completions",
+  "thinkingFormat": "openai",
+  "retry": {
+   "429": 2
+  },
+  "usage": {
+   "url": "https://ai-gateway.vercel.sh/v1/credits"
+  },
+  "format": "openai"
+ },
+ "vertex-partner": {
+  "baseUrl": "https://aiplatform.googleapis.com",
+  "format": "openai"
+ },
+ "vertex": {
+  "baseUrl": "https://aiplatform.googleapis.com",
+  "format": "vertex"
+ },
+ "volcengine-ark": {
+  "baseUrl": "https://ark.cn-beijing.volces.com/api/coding/v3/chat/completions",
+  "format": "openai",
+  "headers": {}
+ },
+ "volcengine": {
+  "baseUrl": "https://ark.cn-beijing.volces.com/api/v3/chat/completions",
+  "validateUrl": "https://ark.cn-beijing.volces.com/api/v3/models",
+  "format": "openai"
+ },
+ "wandb": {
+  "baseUrl": "https://api.inference.wandb.ai/v1/chat/completions",
+  "validateUrl": "https://api.inference.wandb.ai/v1/models",
+  "format": "openai"
+ },
+ "xai": {
+  "baseUrl": "https://api.x.ai/v1/chat/completions",
+  "validateUrl": "https://api.x.ai/v1/models",
+  "responsesUrl": "https://api.x.ai/v1/responses",
+  "clientId": "b1a00492-073a-47ea-816f-4c329264a828",
+  "tokenUrl": "https://auth.x.ai/oauth2/token",
+  "refreshUrl": "https://auth.x.ai/oauth2/token",
+  "format": "openai"
+ },
+ "xiaomi-mimo": {
+  "baseUrl": "https://api.xiaomimimo.com/v1/chat/completions",
+  "validateUrl": "https://api.xiaomimimo.com/v1/models",
+  "format": "openai",
+  "transports": [
+   {
+    "format": "openai",
+    "baseUrl": "https://api.xiaomimimo.com/v1/chat/completions",
+    "auth": {
+     "combined": true,
+     "header": "Authorization",
+     "scheme": "bearer"
+    }
+   },
+   {
+    "format": "claude",
+    "baseUrl": "https://api.xiaomimimo.com/anthropic/v1/messages",
+    "headers": {
+     "Anthropic-Version": "2023-06-01",
+     "Anthropic-Beta": "claude-code-20250219,interleaved-thinking-2025-05-14"
+    },
+    "auth": {
+     "combined": true,
+     "header": "x-api-key",
+     "scheme": "raw"
+    }
+   }
+  ]
+ },
+ "xiaomi-tokenplan": {
+  "baseUrl": "https://token-plan-sgp.xiaomimimo.com/v1/chat/completions",
+  "regions": {
+   "sgp": "https://token-plan-sgp.xiaomimimo.com/v1",
+   "cn": "https://token-plan-cn.xiaomimimo.com/v1",
+   "ams": "https://token-plan-ams.xiaomimimo.com/v1"
+  },
+  "defaultRegion": "sgp",
+  "format": "openai",
+  "transports": [
+   {
+    "format": "openai",
+    "auth": {
+     "combined": true,
+     "header": "Authorization",
+     "scheme": "bearer"
+    }
+   },
+   {
+    "format": "claude",
+    "headers": {
+     "Anthropic-Version": "2023-06-01",
+     "Anthropic-Beta": "claude-code-20250219,interleaved-thinking-2025-05-14"
+    },
+    "auth": {
+     "combined": true,
+     "header": "x-api-key",
+     "scheme": "raw"
+    }
+   }
+  ]
+ },
+ "zcode": {
+  "baseUrl": "https://api.z.ai/api/anthropic/v1/messages",
+  "format": "claude",
+  "auth": {
+   "combined": true,
+   "header": "x-api-key",
+   "scheme": "raw"
+  },
+  "clientId": "client_P8X5CMWmlaRO9gyO-KSqtg",
+  "tokenUrl": "https://zcode.z.ai/api/v1/oauth/token"
+ },
+ "muse-spark-web": {
+  "baseUrl": "https://www.meta.ai/api/graphql",
+  "format": "muse-spark-web",
+  "authType": "cookie"
+ },
+ "a6api": {
+  "baseUrl": "https://a6api.com/v1/chat/completions",
+  "validateUrl": "https://a6api.com/v1/models",
+  "thinkingFormat": "openai",
+  "format": "openai"
+ },
+ "alims-intl": {
+  "baseUrl": "https://dashscope-intl.aliyuncs.com/compatible-mode/v1/chat/completions",
+  "quirks": {
+   "preserveCacheControl": true
+  },
+  "format": "openai",
+  "headers": {}
+ },
+ "zenmux": {
+  "baseUrl": "https://zenmux.ai/v1/chat/completions",
+  "validateUrl": "https://zenmux.ai/v1/models",
+  "format": "openai"
+ },
+ "tokenrouter": {
+  "baseUrl": "https://api.tokenrouter.com/v1/chat/completions",
+  "validateUrl": "https://api.tokenrouter.com/v1/models",
+  "format": "openai"
+ },
+ "poolside": {
+  "baseUrl": "https://inference.poolside.ai/v1/chat/completions",
+  "validateUrl": "https://inference.poolside.ai/v1/models",
+  "format": "openai"
+ },
+ "devin-cli": {
+  "baseUrl": "devin://acp/stdio",
+  "format": "openai"
+ },
+ "codebuddy-intl": {
+  "baseUrl": "https://www.codebuddy.ai/v2/chat/completions",
+  "forceStream": true,
+  "thinkingFormat": "openai",
+  "auth": {
+   "combined": true,
+   "header": "Authorization",
+   "scheme": "bearer",
+   "hooks": [
+    "codebuddyHeaders"
+   ]
+  },
+  "usage": {
+   "url": "https://www.codebuddy.ai/v2/billing/meter/get-user-resource"
+  },
+  "format": "openai",
+  "tokenUrl": "https://www.codebuddy.ai/v2/plugin/auth/token",
+  "refreshUrl": "https://www.codebuddy.ai/v2/plugin/auth/token/refresh"
+ },
+ "api-airforce": {
+  "baseUrl": "https://api.airforce/v1/chat/completions",
+  "validateUrl": "https://api.airforce/v1/models",
+  "format": "openai",
+  "headers": {
+   "HTTP-Referer": "https://endpoint-proxy.local",
+   "X-Title": "Endpoint Proxy"
+  }
+ },
+ "baidu": {
+  "baseUrl": "https://qianfan.baidubce.com/v2/chat/completions",
+  "validateUrl": "https://qianfan.baidubce.com/v2/models",
+  "format": "openai"
+ },
+ "bazaarlink": {
+  "baseUrl": "https://bazaarlink.ai/api/v1/chat/completions",
+  "validateUrl": "https://bazaarlink.ai/api/v1/models",
+  "thinkingFormat": "openai",
+  "format": "openai"
+ },
+ "bluesminds": {
+  "baseUrl": "https://api.bluesminds.com/v1/chat/completions",
+  "validateUrl": "https://api.bluesminds.com/v1/models",
+  "format": "openai"
+ },
+ "kilo-gateway": {
+  "baseUrl": "https://api.kilo.ai/api/gateway/chat/completions",
+  "validateUrl": "https://api.kilo.ai/api/gateway/models",
+  "format": "openai"
+ },
+ "llm7": {
+  "baseUrl": "https://api.llm7.io/v1/chat/completions",
+  "validateUrl": "https://api.llm7.io/v1/models",
+  "format": "openai"
+ },
+ "morph": {
+  "baseUrl": "https://api.morphllm.com/v1/chat/completions",
+  "validateUrl": "https://api.morphllm.com/v1/models",
+  "format": "openai"
+ },
+ "tencent": {
+  "baseUrl": "https://api.hunyuan.cloud.tencent.com/v1/chat/completions",
+  "validateUrl": "https://api.hunyuan.cloud.tencent.com/v1/models",
+  "format": "openai"
+ },
+ "freebuff": {
+  "baseUrl": "https://www.codebuff.com/api/v1/chat/completions",
+  "format": "openai",
+  "retry": {
+   "429": {
+    "attempts": 2,
+    "delayMs": 2000
+   },
+   "503": {
+    "attempts": 2,
+    "delayMs": 1500
+   }
+  },
+  "usage": {
+   "url": "https://www.codebuff.com/api/v1/freebuff/session"
+  }
+ },
+ "alitp-intl": {
+  "baseUrl": "https://token-plan.ap-southeast-1.maas.aliyuncs.com/compatible-mode/v1/chat/completions",
+  "quirks": {
+   "preserveCacheControl": true
+  },
+  "format": "openai",
+  "headers": {}
+ },
+ "zed": {
+  "baseUrl": "https://cloud.zed.dev/completions",
+  "format": "openai",
+  "forceStream": true,
+  "auth": {
+   "combined": true,
+   "header": "Authorization",
+   "scheme": "<user_id> <access_token>"
+  },
+  "usage": {
+   "url": "https://cloud.zed.dev/client/users/me"
+  },
+  "modelsUrl": "https://cloud.zed.dev/models",
+  "headers": {
+   "content-type": "application/json"
+  }
+ },
+ "qoder-cn": {
+  "baseUrl": "https://gateway.qoder.com.cn/algo/api/v2/service/pro/sse/agent_chat_generation",
+  "timeoutMs": 120000,
+  "stallTimeoutMs": 120000,
+  "usage": {
+   "url": "https://openapi.qoder.com.cn/api/v2/quota/usage"
+  },
+  "format": "openai",
+  "refreshUrl": "https://gateway.qoder.com.cn/algo/api/v3/user/refresh_token",
+  "headers": {}
+ },
+ "tokenharbor": {
+  "baseUrl": "https://tokenharbor.ai/v1/chat/completions",
+  "validateUrl": "https://tokenharbor.ai/v1/models",
+  "format": "openai",
+  "transports": [
+   {
+    "format": "openai",
+    "baseUrl": "https://tokenharbor.ai/v1/chat/completions",
+    "auth": {
+     "combined": true,
+     "header": "Authorization",
+     "scheme": "bearer"
+    }
+   },
+   {
+    "format": "claude",
+    "baseUrl": "https://tokenharbor.ai/v1/messages",
+    "auth": {
+     "combined": true,
+     "header": "x-api-key",
+     "scheme": "raw",
+     "anthropicVersion": true
+    }
+   },
+   {
+    "format": "openai-responses",
+    "baseUrl": "https://tokenharbor.ai/v1/responses",
+    "auth": {
+     "combined": true,
+     "header": "Authorization",
+     "scheme": "bearer"
+    }
+   }
+  ]
+ },
+ "meta": {
+  "baseUrl": "https://api.meta.ai/v1/chat/completions",
+  "validateUrl": "https://api.meta.ai/v1/models",
+  "format": "openai",
+  "transports": [
+   {
+    "format": "openai",
+    "baseUrl": "https://api.meta.ai/v1/chat/completions",
+    "auth": {
+     "combined": true,
+     "header": "Authorization",
+     "scheme": "bearer"
+    }
+   },
+   {
+    "format": "claude",
+    "baseUrl": "https://api.meta.ai/v1/messages",
+    "auth": {
+     "combined": true,
+     "header": "Authorization",
+     "scheme": "bearer"
+    }
+   },
+   {
+    "format": "openai-responses",
+    "baseUrl": "https://api.meta.ai/v1/responses",
+    "auth": {
+     "combined": true,
+     "header": "Authorization",
+     "scheme": "bearer"
+    }
+   }
+  ]
+ },
+ "hive": {
+  "baseUrl": "https://api.thehive.ai/api/v3/chat/completions",
+  "format": "openai"
+ },
+ "dahl": {
+  "baseUrl": "https://inference.dahl.global/v1/chat/completions",
+  "validateUrl": "https://inference.dahl.global/v1/models",
+  "format": "openai"
+ },
+ "atria": {
+  "baseUrl": "https://api.atria-asi.ai/v1/chat/completions",
+  "validateUrl": "https://api.atria-asi.ai/v1/models",
+  "format": "openai"
+ },
+ "agnes": {
+  "baseUrl": "https://apihub.agnes-ai.com/v1/chat/completions",
+  "validateUrl": "https://apihub.agnes-ai.com/v1/models",
+  "format": "openai"
+ },
+ "bai": {
+  "baseUrl": "https://api.b.ai/v1/chat/completions",
+  "validateUrl": "https://api.b.ai/v1/models",
+  "format": "openai"
+ },
+ "muse": {
+  "baseUrl": "https://api.meta.ai/v1/chat/completions",
+  "validateUrl": "https://api.meta.ai/v1/models",
+  "modelsUrl": "https://api.meta.ai/v1/models",
+  "auth": {
+   "combined": true,
+   "header": "Authorization",
+   "scheme": "bearer",
+   "hooks": [
+    "museHeaders"
+   ]
+  },
+  "format": "openai",
+  "clientId": "1031625952748946",
+  "tokenUrl": "https://auth.meta.com/oidc/device/token/",
+  "transports": [
+   {
+    "format": "openai",
+    "baseUrl": "https://api.meta.ai/v1/chat/completions",
+    "auth": {
+     "combined": true,
+     "header": "Authorization",
+     "scheme": "bearer",
+     "hooks": [
+      "museHeaders"
+     ]
+    }
+   },
+   {
+    "format": "openai-responses",
+    "baseUrl": "https://api.meta.ai/v1/responses",
+    "auth": {
+     "combined": true,
+     "header": "Authorization",
+     "scheme": "bearer",
+     "hooks": [
+      "museHeaders"
+     ]
+    },
+    "thinkingFormat": "openai-responses"
+   }
+  ]
+ },
+ "minimax-code": {
+  "baseUrl": "https://agent.minimax.cn/mavis/api/v1/llm/v1/messages",
+  "format": "claude",
+  "thinkingFormat": "claude-adaptive",
+  "auth": {
+   "combined": true,
+   "header": "Authorization",
+   "scheme": "bearer",
+   "anthropicVersion": true,
+   "hooks": [
+    "minimaxHeaders"
+   ]
+  },
+  "clientId": "mcode-public",
+  "tokenUrl": "https://account.minimax.cn/oauth2/token",
+  "headers": {
+   "User-Agent": "MiniMaxAgent",
+   "X-Mavis-Agent-Id": "main"
+  }
+ },
+ "minimax-code-global": {
+  "baseUrl": "https://agent.minimax.io/mavis/api/v1/llm/v1/messages",
+  "format": "claude",
+  "thinkingFormat": "claude-adaptive",
+  "auth": {
+   "combined": true,
+   "header": "Authorization",
+   "scheme": "bearer",
+   "anthropicVersion": true,
+   "hooks": [
+    "minimaxHeaders"
+   ]
+  },
+  "clientId": "mcode-public",
+  "tokenUrl": "https://account.minimax.io/oauth2/token",
+  "headers": {
+   "User-Agent": "MiniMaxAgent",
+   "X-Mavis-Agent-Id": "main"
+  }
+ },
+ "bedrock": {
+  "baseUrl": "https://bedrock-runtime.{region}.amazonaws.com",
+  "format": "claude",
+  "auth": {
+   "header": "aws-sigv4",
+   "scheme": "raw"
+  }
+ },
+ "bedrock-xai": {
+  "baseUrl": "https://bedrock-runtime.{region}.amazonaws.com",
+  "auth": {
+   "header": "aws-sigv4",
+   "scheme": "raw"
+  },
+  "format": "openai"
+ },
+ "sensenova": {
+  "baseUrl": "https://token.sensenova.cn/v1/chat/completions",
+  "validateUrl": "https://token.sensenova.cn/v1/models",
+  "quirks": {
+   "reasoningAliasFields": true
+  },
+  "format": "openai"
+ },
+ "runcrate": {
+  "baseUrl": "https://api.runcrate.ai/v1/chat/completions",
+  "validateUrl": "https://www.runcrate.ai/api/v1/billing/balance",
+  "format": "openai"
+ },
+ "synthetic": {
+  "baseUrl": "https://api.synthetic.new/openai/v1/chat/completions",
+  "validateUrl": "https://api.synthetic.new/v2/quotas",
+  "usage": {
+   "url": "https://api.synthetic.new/v2/quotas"
+  },
+  "format": "openai"
+ },
+ "sensenova-intl": {
+  "baseUrl": "https://token.sensenova.ai/v1/chat/completions",
+  "validateUrl": "https://token.sensenova.ai/v1/models",
+  "quirks": {
+   "reasoningAliasFields": true
+  },
+  "format": "openai"
+ },
+ "nous": {
+  "baseUrl": "https://inference-api.nousresearch.com/v1/chat/completions",
+  "format": "openai",
+  "auth": {
+   "combined": true,
+   "header": "Authorization",
+   "scheme": "bearer"
+  },
+  "clientId": "hermes-cli",
+  "tokenUrl": "https://portal.nousresearch.com/api/oauth/token"
+ }
+}
