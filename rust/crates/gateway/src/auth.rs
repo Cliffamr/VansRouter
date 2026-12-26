@@ -262,7 +262,7 @@ pub fn api_key(headers: &Value) -> &str {
 }
 /// `x-9r-cli-token`: proof that the caller may read this gateway's data folder.
 /// `None` when the files behind it are missing.
-fn cli_token(data_dir: &Path) -> Option<String> {
+pub fn cli_token(data_dir: &Path) -> Option<String> {
     let read = |p: &[&str]| std::fs::read_to_string(p.iter().fold(data_dir.to_path_buf(), |d, x| d.join(x))).ok().map(|s| js::trim(&s).to_owned()).filter(|s| !s.is_empty());
     let (machine, secret) = (read(&["machine-id"])?, read(&["auth", "cli-secret"])?);
     Some(js::head(&js::sha256_hex(format!("{machine}9r-cli-auth{secret}").as_bytes()), 16).into_owned())

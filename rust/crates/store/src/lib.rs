@@ -4,6 +4,7 @@
 //! schema migrations; this side refuses a file whose schema version it does not
 //! know, so an older binary never writes into a newer database.
 
+pub mod backup;
 pub mod combos;
 pub mod connections;
 pub mod details;
@@ -123,6 +124,12 @@ impl Db {
         let out = f(&Conn(&tx))?;
         tx.commit().map_err(message)?;
         Ok(out)
+    }
+
+    /// After changes to everything at once.
+    pub(crate) fn forget(&self) {
+        *self.settings.lock().unwrap_or_else(|e| e.into_inner()) = None;
+        *self.pricing.lock().unwrap_or_else(|e| e.into_inner()) = None;
     }
 
     pub fn checkpoint(&self) {

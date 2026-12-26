@@ -10,6 +10,7 @@ import tls from "node:tls";
 import zlib from "node:zlib";
 import * as cloud from "./cloud.mjs";
 import { media } from "./media.mjs";
+import { openid } from "./sign-in.mjs";
 
 const TEXT = ["Halo", " dunia", " — ini ", "jawaban ", "tiruan ✓", "."];
 const NOW = 1_760_000_000;
@@ -213,13 +214,14 @@ export async function startMock({ hosts = [], dir }) {
     const call = { method: req.method, host, url: req.url, headers: { ...h }, body };
     const signed = cloud.amazon({ ...call, raw });
     const key = signed?.key || (h.authorization || "").replace(/^\S+ /, "") || ["x-api-key", "x-goog-api-key", "api-key", "x-key", "xi-api-key", "x-subscription-token"].map((n) => h[n]).find(Boolean) || url.searchParams.get("key") || url.searchParams.get("api_key") || "";
-    const token = cloud.google({ ...call, raw, body: call });
-    if (token) call.body = call.form;
+    const token = cloud.google({ ...call, raw, body: call }) || openid({ method: req.method, host, path: url.pathname, raw });
+    if (token && call.form) call.body = call.form;
     calls.push(call);
     open += 1;
     res.on("close", () => { open -= 1; });
     res.on("close", () => { if (!res.writableFinished) call.left = true; });
-    if (token) return token.gone ? req.socket.destroy() : send(res, token.status, token.json);
+    if (token?.silent) return;
+    if (token) return token.gone ? req.socket.destroy() : send(res, token.status, token.json, token.headers);
     const path = url.pathname;
     let [script] = key.slice(3).split("-");
     // How often the same thing was asked for before, for providers that are asked again and again.

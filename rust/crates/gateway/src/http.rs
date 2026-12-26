@@ -264,13 +264,13 @@ impl Http {
         }
         let headers = header_map(headers)?;
         let once = async |insecure: bool| {
-            let client = self.client(Kind { proxy: proxy.map(str::to_owned), insecure, fresh, redirects: call.redirects })?;
+            let client = self.client(Kind { proxy: proxy.map(str::to_owned), insecure, fresh, redirects: call.redirects == Redirects::Follow })?;
             let mut r = client.request(call.method.clone(), url).headers(headers.clone());
             if let Some(body) = &call.body {
                 r = r.body(body.clone());
             }
             match r.send().await {
-                Ok(r) if !call.redirects && matches!(r.status().as_u16(), 301..=303 | 307 | 308) => Err(Failed { message: "fetch failed".into(), cause: Some("unexpected redirect".into()) }),
+                Ok(r) if call.redirects == Redirects::Fail && matches!(r.status().as_u16(), 301..=303 | 307 | 308) => Err(Failed { message: "fetch failed".into(), cause: Some("unexpected redirect".into()) }),
                 answer => answer.map_err(|e| describe(&e, url)),
             }
         };
@@ -319,6 +319,22 @@ impl Http {
     }
 }
 
+impl Http {
+    /// Asks for an address through a proxy and nothing else: the status.
+    pub async fn head_through(&self, proxy: &str, url: &str) -> Result<reqwest::StatusCode, Failed> {
+        let bad = || Failed { message: format!("Failed to parse URL from {url}"), cause: Some("ERR_INVALID_URL: Invalid URL".into()) };
+        url::Url::parse(url).map_err(|_| bad())?;
+        let client = self.client(Kind { proxy: Some(proxy.to_owned()), insecure: false, fresh: true, redirects: true })?;
+        let answer = client.head(url).header("user-agent", "VansRouter").send().await;
+        answer.map(|r| r.status()).map_err(|e| {
+            // Without a connection it is the proxy that did not answer.
+            let failed = describe(&e, if e.is_connect() { proxy } else { url });
+            let refused = failed.cause.as_deref().is_some_and(|c| c.contains("tunnel"));
+            if refused { Failed { cause: Some("UND_ERR_ABORTED: Proxy response !== 200 when HTTP Tunneling".into()), ..failed } } else { failed }
+        })
+    }
+}
+
 /// A request to an address that was checked before.
 pub struct Pinned<'a> {
     pub url: &'a url::Url,
@@ -357,15 +373,22 @@ pub struct Call<'a> {
     pub route: &'a Route,
     /// Do not reuse an idle connection.
     pub fresh: bool,
-    /// Whether to go where the answer points; if not, such an answer is a failure.
-    pub redirects: bool,
+    pub redirects: Redirects,
+}
+/// What to do when the answer points somewhere else.
+#[derive(Clone, Copy, PartialEq)]
+pub enum Redirects {
+    Follow,
+    /// Such an answer is a failure.
+    Fail,
+    Return,
 }
 impl<'a> Call<'a> {
     pub fn post(url: &'a str, headers: Headers, body: impl Into<Bytes>, route: &'a Route) -> Self {
-        Call { method: reqwest::Method::POST, url, headers, body: Some(body.into()), route, fresh: false, redirects: true }
+        Call { method: reqwest::Method::POST, url, headers, body: Some(body.into()), route, fresh: false, redirects: Redirects::Follow }
     }
     pub fn get(url: &'a str, headers: Headers, route: &'a Route) -> Self {
-        Call { method: reqwest::Method::GET, url, headers, body: None, route, fresh: false, redirects: true }
+        Call { method: reqwest::Method::GET, url, headers, body: None, route, fresh: false, redirects: Redirects::Follow }
     }
 }
 

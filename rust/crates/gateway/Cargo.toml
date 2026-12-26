@@ -29,6 +29,7 @@ url.workspace = true
 hyper-util.workspace = true
 chrono.workspace = true
 unicode-normalization.workspace = true
+bcrypt.workspace = true
 crc32fast.workspace = true
 ring.workspace = true
 

@@ -16,7 +16,6 @@ use std::time::Duration;
 use tokio::sync::broadcast::{error::RecvError, Receiver};
 use vr_core::js::{self, J, JMut, Value};
 use vr_core::obj;
-use vr_store::combos;
 
 const PING: Duration = Duration::from_secs(25);
 
@@ -64,23 +63,18 @@ pub async fn answer(app: Arc<App>, request: Request) -> Response {
             }
             answer
         }
+        // Those that Node had to decide on, and combos made of presets.
         ("PATCH", "/api/settings") => {
-            let (parts, body) = request.into_parts();
-            let Ok(body) = axum::body::to_bytes(body, usize::MAX).await else { return Response::default() };
-            let changed = js::parse_bytes(&body).unwrap_or_default();
-            let answer = app.node.forward(Request::from_parts(parts, body.into())).await;
-            if answer.status().is_success() && ["comboStrategy", "comboStickyRoundRobinLimit", "comboStrategies"].iter().any(|k| changed.has(k)) {
+            let answer = app.node.forward(request).await;
+            if answer.status().is_success() {
                 app.rotations.reset(None);
             }
             answer
         }
         ("POST" | "PUT" | "DELETE", p) if p == "/api/combos" || p.starts_with("/api/combos/") => {
-            let id = p.strip_prefix("/api/combos/").unwrap_or_default().to_owned();
-            let name = || blocking(|| combos::get(&app.db, &id)).ok().flatten().map(|c| c.g("name").s().to_owned());
-            let before = name();
             let answer = app.node.forward(request).await;
             if answer.status().is_success() {
-                [before, name()].iter().flatten().for_each(|n| app.rotations.reset(Some(n)));
+                app.rotations.reset(None);
                 app.models.forget();
             }
             answer

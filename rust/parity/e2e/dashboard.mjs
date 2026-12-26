@@ -49,7 +49,7 @@ export function dashboard({ add, account, builtin, compatible, combo, key, get, 
   add("dashboard/login/tool", () => ({ settings: LOGIN, steps: as(ALL, { "x-9r-cli-token": CLI }) }));
   add("dashboard/login/cookies", () => {
     const [good, bad] = [session(), session({}, { secret: "lain" })];
-    const cookies = { ours: [`a=b; auth_token=${good}; c=d`, `a=b;auth_token=${good}`, `auth_token=${bad}; auth_token=${good}`, `auth_token=${good};`], node: [`auth_token=${good}; auth_token=${bad}`, `AUTH_TOKEN=${good}`, `auth_token="${good}"`, `auth_token=${good}%20`, `auth_token=${encodeURIComponent(good).replace("e", "%65")}`, "auth_token=", "auth_token", `xauth_token=${good}`, `auth_token =${good}`] };
+    const cookies = { ours: [`a=b; auth_token=${good}; c=d`, `a=b;auth_token=${good}`, `auth_token=${bad}; auth_token=${good}`, `auth_token=${good};`, `auth_token=${good.replace("e", "%65")}`], node: [`auth_token=${good}; auth_token=${bad}`, `AUTH_TOKEN=${good}`, `auth_token="${good}"`, `auth_token=${good}%20`, "auth_token=", "auth_token", `xauth_token=${good}`, `auth_token =${good}`] };
     return { settings: LOGIN, steps: [...cookies.ours.map((cookie) => get("/api/keys", { cookie })), ...cookies.node.map((cookie) => node(get("/api/keys", { cookie })))] };
   });
   add("dashboard/login/tokens", () => {
@@ -114,7 +114,7 @@ export function dashboard({ add, account, builtin, compatible, combo, key, get, 
   add("dashboard/combos", (rows) => {
     combo(rows, "satu", ["openai/gpt-5", { model: "x", weight: 2 }], { context_length: 1234 }); combo(rows, "dua", [], { kind: "webSearch" });
     return [get("/api/combos"), ...rows.combos.map((c) => get(`/api/combos/${c.id}`)), get(`/api/combos/${UNKNOWN}`), get("/api/combos/satu"),
-      node(post("/api/combos", { name: "tiga", models: ["a/b"] })), node(put(`/api/combos/${rows.combos[0].id}`, { name: "empat" })), get("/api/combos"), node(remove(`/api/combos/${rows.combos[1].id}`)), get("/api/combos")];
+      post("/api/combos", { name: "tiga", models: ["a/b"] }), put(`/api/combos/${rows.combos[0].id}`, { name: "empat" }), get("/api/combos"), remove(`/api/combos/${rows.combos[1].id}`), get("/api/combos")];
   });
   add("dashboard/models/aliases", (rows) => {
     rows.kv.push(["modelAliases", "cepat", "deepseek/deepseek-chat"], ["modelAliases", "7", "openai/gpt-5"], ["modelAliases", "aneh", { a: 1 }]);
@@ -371,5 +371,5 @@ export function dashboard({ add, account, builtin, compatible, combo, key, get, 
 
   // ── settings ──────────────────────────────────────────────────────────────
 
-  add("dashboard/settings/read", () => ({ settings: { oidcIssuerUrl: "https://id.example", oidcClientId: "c", oidcClientSecret: "rahasia", newPassword: "kata-sandi-yang-panjang", outboundNoProxy: "localhost", providerStrategies: { 7: {}, a: { fallbackStrategy: "x" } } }, steps: [get("/api/settings"), node(patch("/api/settings", { oidcIssuerUrl: "" })), get("/api/settings"), node(patch("/api/settings", { oidcClientId: "" }))] }));
+  add("dashboard/settings/read", () => ({ settings: { oidcIssuerUrl: "https://id.example", oidcClientId: "c", oidcClientSecret: "rahasia", newPassword: "kata-sandi-yang-panjang", outboundNoProxy: "localhost", providerStrategies: { 7: {}, a: { fallbackStrategy: "x" } } }, steps: [get("/api/settings"), patch("/api/settings", { oidcIssuerUrl: "" }), get("/api/settings"), patch("/api/settings", { oidcClientId: "" })] }));
 }

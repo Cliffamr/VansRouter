@@ -61,13 +61,17 @@ fn defaults() -> Value {
     }
 }
 
-fn raw(c: &Conn) -> Result<Value> {
+pub(crate) fn raw(c: &Conn) -> Result<Value> {
     let row = c.get("SELECT data FROM settings WHERE id = 1", &[])?;
     Ok(row.map_or_else(js::empty, |r| json(r.g("data"), js::empty())))
 }
 
 fn revision(c: &Conn) -> Result<f64> {
     Ok(c.meta(REVISION)?.map_or(0.0, |v| js::str_to_number(&v)))
+}
+
+pub(crate) fn bump(c: &Conn) -> Result<()> {
+    c.set_meta(REVISION, &js::num_to_string(revision(c)? + 1.0))
 }
 
 /// Settings with defaults filled in. Node bumps a revision on every change, so an edit in
@@ -90,7 +94,7 @@ pub fn get(db: &Db) -> Result<Arc<Value>> {
 pub fn update(db: &Db, updates: &Value) -> Result<Value> {
     let next = db.write(|c| {
         let next = js::spread(&raw(c)?, updates);
-        c.set_meta(REVISION, &js::num_to_string(revision(c)? + 1.0))?;
+        bump(c)?;
         c.run(
             "INSERT INTO settings(id, data) VALUES(1, ?) ON CONFLICT(id) DO UPDATE SET data = excluded.data",
             &[js::stringify(&next).into()],

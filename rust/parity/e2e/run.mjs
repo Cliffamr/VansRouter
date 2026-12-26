@@ -68,6 +68,14 @@ function clean(db) {
   db.exec("COMMIT");
 }
 
+/** Settings that are these and no others. */
+function store(db, settings) {
+  db.exec("BEGIN IMMEDIATE");
+  db.prepare("UPDATE settings SET data = ? WHERE id = 1").run(JSON.stringify(settings));
+  db.exec("INSERT INTO _meta(key, value) VALUES('settings_revision', '1') ON CONFLICT(key) DO UPDATE SET value = CAST(value AS INTEGER) + 1");
+  db.exec("COMMIT");
+}
+
 // ── one side ────────────────────────────────────────────────────────────────
 
 const NOISE = /^\[Gateway\]|▲ Next|^- (Local|Network)|✓ (Ready|Starting)|^\[DB\]|ModelCatalog|modelCatalog|models\.dev|InitApp|\[ProxyFetch\] Proxy failed, falling back to direct|^\s*$/;
@@ -84,7 +92,8 @@ async function play(side, port) {
     clean(db);
     insert(db, c.rows);
     const settings = { ...BASE, ...fill(c.settings || {}) };
-    if (JSON.stringify(settings) !== last || c.name.startsWith("combo/")) {
+    if (c.fresh) store(db, settings);
+    else if (JSON.stringify(settings) !== last || c.name.startsWith("combo/")) {
       const r = await api(port, "PATCH", "/api/settings", settings);
       if (r.status !== 200) throw new Error(`settings: ${r.status} ${JSON.stringify(r.json)}`);
       last = JSON.stringify(settings);
@@ -94,8 +103,15 @@ async function play(side, port) {
     const from = s.log.length;
     const answers = [];
     const begun = Date.now();
+    const jar = new Map();
     for (const step of c.steps) {
-      const answer = await call(port, JSON.parse(text(step).replaceAll(CLI, cli)));
+      const given = (name) => JSON.stringify(jar.get(name) ?? "").slice(1, -1);
+      const cookies = () => [...jar].filter(([name]) => !name.startsWith("id ")).map((c) => c.join("=")).join("; ");
+      const answer = await call(port, JSON.parse(text(step).replaceAll(CLI, cli).replace(/<cookie (\w+)>/g, (_, name) => given(name)).replace(/<(id \d+)>/g, (_, id) => given(id)).replace("<cookies>", cookies)));
+      // What a browser keeps, and the names of new records.
+      for (const [, name, value, more] of (answer.headers["set-cookie"] || []).map((x) => /^([^=]+)=([^;]*)(.*)/.exec(x))) value && !/=Thu, 01 Jan 1970/.test(more) ? jar.set(name, value) : jar.delete(name);
+      const made = answer.status === 201 && /^\{"id":"([^"]+)"/.exec(answer.body)?.[1];
+      if (made) jar.set(`id ${[...jar.keys()].filter((k) => k.startsWith("id ")).length}`, made);
       const by = answer.headers?.["x-answered-by"] || "gateway";
       // Only the gateway's side says who answered, and only these cases tell who should.
       if (c.name.startsWith("dashboard/")) Object.assign(answer, { by: side === "node" ? (step.node ? "node" : "gateway") : by, at: Date.now() });
@@ -120,9 +136,10 @@ async function play(side, port) {
       accounts: rows("SELECT id,isActive,data,updatedAt FROM providerConnections ORDER BY rowid").map((r) => ({ ...r, data: JSON.parse(r.data) })),
       usage: rows("SELECT timestamp,provider,model,connectionId,apiKey,apiKeyName,endpoint,promptTokens,completionTokens,cost,status,tokens,meta FROM usageHistory ORDER BY id"),
       details: rows("SELECT provider,model,connectionId,apiKey,apiKeyName,status,data FROM requestDetails ORDER BY rowid").map((r) => ({ ...r, data: c.rows.details.length ? r.data : JSON.parse(r.data) })),
-      records: Object.fromEntries(["apiKeys", "combos", "providerNodes", "proxyPools", "kv", "usageDaily"].filter((t) => t !== "usageDaily" || c.name.startsWith("dashboard/")).map((t) => [t, rows(`SELECT * FROM ${t} ORDER BY rowid`)])),
+      records: Object.fromEntries(["apiKeys", "combos", "providerNodes", "proxyPools", "kv", "usageDaily", "settings"].filter((t) => (t !== "usageDaily" || c.name.startsWith("dashboard/")) && (t !== "settings" || c.fresh)).map((t) => [t, rows(`SELECT * FROM ${t} ORDER BY rowid`)])),
       log: s.log.slice(from).filter((l) => !NOISE.test(l.line)),
     });
+    if (c.fresh) store(db, BASE), last = JSON.stringify(BASE);
     const { json } = await api(port, "GET", "/api/providers/circuit-breakers");
     for (const b of json?.statuses || []) if (b.state !== "CLOSED" || b.failureCount || b.failures) await api(port, "POST", `/api/providers/circuit-breakers/${encodeURIComponent(b.name)}/reset`);
   }

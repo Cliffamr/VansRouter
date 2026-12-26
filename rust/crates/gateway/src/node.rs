@@ -240,6 +240,18 @@ impl Node {
         }
     }
 
+    /// Tells a Node that is running what changed in the database, for it keeps some
+    /// of that in memory. `token`: the one of this gateway's own tools.
+    pub async fn tell(&self, news: &Value, token: Option<String>) {
+        let (true, Some(token)) = (self.is_up(), token) else { return };
+        let request = Request::post("/api/gateway/changed").header("content-type", "application/json").header("x-9r-cli-token", token);
+        let Ok(request) = request.body(Body::from(js::to_utf8(&js::stringify(news)).into_owned())) else { return };
+        let answer = tokio::time::timeout(Duration::from_secs(5), self.forward(request)).await;
+        if !answer.is_ok_and(|a| a.status().is_success()) {
+            log::err("[Gateway] Node did not take over a change; it will after its next start");
+        }
+    }
+
     /// Asks one model of a combo that this program does not serve itself.
     pub async fn chat(&self, client: &Client, body: &Value, model: &str, cancel: &CancellationToken) -> Reply {
         let mut body = body.clone();

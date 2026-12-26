@@ -4,6 +4,7 @@
 import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
+import { known, tidy } from "./sign-in.mjs";
 
 const SAME_HEADERS = ["content-type", "cache-control", "access-control-allow-origin", "access-control-allow-methods", "access-control-allow-headers", "retry-after", "x-accel-buffering", "x-vansroute-selected-connection-id", "x-request-id", "x-ratelimit-remaining-requests", "location", "content-disposition", "x-9router-connection-id"];
 // Set by the HTTP library, or different on purpose.
@@ -30,6 +31,8 @@ function plain(value) {
     .replace(/((?:response_time|upstream_latency)_ms\\":)\d+/g, "$1<n>")
     .replace(/\b\d+(\.\d+)?m?s\b/g, "<n>s").replace(/\bms=\d+/g, "ms=<n>")
     .replace(/127\.0\.0\.1:\d+/g, "127.0.0.1:<port>")
+    .replace(/\$2[aby]\$10\$[./\w]{53}/g, "<hash>")
+    .replace(/code=kode-1\.[\w-]{22}/g, "code=kode-1.<nonce>").replace(/code_verifier=[\w-]{43}/g, "code_verifier=<random>").replace(/(elapsedMs\\":)\d+/g, "$1<n>")
     .replace(/-{4}formdata-[\w-]+/g, "<boundary>")
     .replace(/\bsk-([0-9a-f]{16})-([0-9a-z]{6})-([0-9a-f]{8})\b/g, (m, machine, id, sum) => (sum === sumOf(machine + id) ? `sk-${machine}-<id>` : m));
 }
@@ -73,6 +76,8 @@ const BETTER = [
   // Node looks for missing addresses once; behind the gateway that is when the
   // first one is missing, not when the page is opened first.
   [/^dashboard\/quota\/codex-new$/, (r) => r.answers.every((a) => a.status === 200 && a.body.includes("dari@token.id")), ["by", "log"]],
+  // Node stumbles over an address that is not there.
+  [/^dashboard\/sign-in\/oidc\/noplace$/, (r) => r.answers.filter((a) => JSON.stringify([a.headers, a.body]).replaceAll("%20", " ").includes("The OpenID service names no token endpoint")).length === 2, ["calls", "records", "log", "by"]],
   [/^search\/own-address\/moved-inside$/, (r) => r.answers[0].status === 502 && r.answers[0].body.includes("Blocked URL: private IP") && r.calls.length === 1, ["usage"]],
 ];
 /** Node sends the text "[object FormData]" to Cloudflare in place of the form:
@@ -96,9 +101,10 @@ function view(r, name) {
   // For JSON one side counts, the other sends it in pieces.
   const length = (h) => (/^audio/.test(h["content-type"]) ? { "content-length": h["content-length"] } : {});
   const pick = (h, keys) => Object.fromEntries(keys.filter((k) => h[k] !== undefined).map((k) => [k, h[k]]));
+  const cookies = (a) => (a.headers["set-cookie"] ? { location: a.headers.location && known(a.headers.location, a.headers["set-cookie"]), "set-cookie": a.headers["set-cookie"].map((c) => tidy(c, a.at)).sort() } : {});
   const drop = (h) => Object.fromEntries(Object.entries(h).filter(([k]) => !CALL_NOISE.includes(k)).sort());
   return {
-    answers: r.answers.map((a) => ({ status: a.status, how: a.how, headers: { ...pick(a.headers, SAME_HEADERS), ...length(a.headers) }, body: (a.at ? unclocked(a) : a.body).split("\n") })),
+    answers: r.answers.map((a) => ({ status: a.status, how: a.how, headers: { ...pick(a.headers, SAME_HEADERS), ...length(a.headers), ...cookies(a) }, body: (a.at ? unclocked(a) : a.body).split("\n") })),
     ...(r.answers.some((a) => a.by) ? { by: r.answers.map((a) => a.by) } : {}),
     calls: r.calls.map((c) => ({ ...c, headers: drop(c.headers) })),
     accounts: r.accounts,

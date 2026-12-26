@@ -7,30 +7,37 @@
 mod accounts;
 mod keys;
 mod lists;
+pub mod login;
 mod nodes;
+mod oidc;
 mod pools;
 mod prices;
+mod probe;
 mod settings;
 mod usage;
 
-use crate::guard;
+use crate::{auth, guard};
 use crate::reply::Reply;
 use crate::state::{blocking, App};
 use axum::body::Body;
 use axum::extract::Request;
-use axum::http::{header, Method};
+use axum::http::{header, HeaderMap, Method};
 use axum::response::Response;
-use std::sync::Arc;
+use std::future::Future;
+use std::pin::Pin;
+use std::sync::{Arc, Mutex, PoisonError};
 use vr_core::js::{self, J, Value};
-use vr_core::obj;
+use vr_core::{json_error, obj};
 
 /// Bodies above this size, and those of unknown size, go to Node.
 const MAX_BODY: u64 = 8 * 1024 * 1024;
 
 type Handler = fn(&Ask) -> Answer;
+/// One that has to wait for others.
+type Later = for<'a> fn(&'a Ask<'a>) -> Pin<Box<dyn Future<Output = Answer> + Send + 'a>>;
 type Answer = Result<Reply, Stop>;
 /// Why a call ends early.
-enum Stop {
+pub enum Stop {
     /// Node has to answer it.
     Node,
     Refused(Reply),
@@ -42,25 +49,47 @@ impl From<vr_store::Error> for Stop {
 }
 
 /// One call.
-struct Ask<'a> {
+pub struct Ask<'a> {
     app: &'a App,
     /// The part of the path that names a record.
     id: String,
     query: Vec<(String, String)>,
+    headers: HeaderMap,
     /// An object, or `Null` for a call without a body.
     body: Value,
+    /// The same for calls that take anything: what was sent, or what is wrong with it.
+    sent: Result<Value, String>,
     /// Public model lists, for the one call that needs them.
     open: Vec<(&'static Value, Vec<String>)>,
+    /// What Node has to know about a change (`src/app/api/gateway/changed`).
+    news: Mutex<Value>,
 }
 impl Ask<'_> {
     /// A field of the address, `""` when it is missing.
     fn query(&self, name: &str) -> &str {
         self.query.iter().find(|(k, _)| k == name).map_or("", |(_, v)| v)
     }
+    fn tell(&self, news: Value) {
+        *self.news.lock().unwrap_or_else(PoisonError::into_inner) = news;
+    }
+    /// `""` for a header that is missing or no text.
+    fn header(&self, name: &str) -> &str {
+        self.headers.get(name).and_then(|v| v.to_str().ok()).unwrap_or_default()
+    }
 }
 
-/// The one call that needs no login: whether there is one.
-const PUBLIC: &str = "/api/settings/require-login";
+/// Whether the client may make this call at all (`dashboardGuard.js`). Who is
+/// refused here goes to Node, which checks again, writes the log line and answers.
+fn may_come_in(app: &App, method: &str, path: &str, headers: &HeaderMap) -> bool {
+    match path {
+        "/api/settings/require-login" | "/api/auth/login" | "/api/auth/logout" | "/api/auth/status" => true,
+        p if p.starts_with("/api/auth/oidc/") => true,
+        "/api/auth/reset-password" => guard::is_own_tool(app, headers) || (guard::is_local(headers) && guard::may_use_dashboard(app, headers)),
+        "/api/settings/database" => guard::is_own_tool(app, headers) || guard::session(app, headers).is_some(),
+        "/api/settings" if method == "PATCH" && guard::may_change_password(app, headers) => true,
+        _ => guard::may_use_dashboard(app, headers),
+    }
+}
 
 /// What answers a call, and the record its path names. `None`: Node does.
 fn route(method: &str, path: &str) -> Option<(Handler, String)> {
@@ -68,6 +97,15 @@ fn route(method: &str, path: &str) -> Option<(Handler, String)> {
     let (handler, id): (Handler, &str) = match (method, parts.as_slice()) {
         ("GET", ["settings"]) => (settings::show, ""),
         ("GET", ["settings", "require-login"]) => (settings::require_login, ""),
+        ("PATCH", ["settings"]) => (settings::change, ""),
+        ("GET", ["settings", "database"]) => (settings::export, ""),
+        ("POST", ["settings", "database"]) => (settings::import, ""),
+
+        ("POST", ["auth", "login"]) => (login::login, ""),
+        ("POST", ["auth", "logout"]) => (login::logout, ""),
+        ("POST", ["auth", "reset-password"]) => (login::reset_password, ""),
+        ("GET", ["auth", "status"]) => (login::status, ""),
+        ("GET", ["auth", "check"]) => (login::check, ""),
 
         ("GET", ["keys"]) => (keys::list, ""),
         ("POST", ["keys"]) => (keys::create, ""),
@@ -76,7 +114,10 @@ fn route(method: &str, path: &str) -> Option<(Handler, String)> {
         ("DELETE", ["keys", id]) => (keys::delete, id),
 
         ("GET", ["combos"]) => (lists::combos, ""),
+        ("POST", ["combos"]) => (lists::create_combo, ""),
         ("GET", ["combos", id]) => (lists::combo, id),
+        ("PUT", ["combos", id]) => (lists::change_combo, id),
+        ("DELETE", ["combos", id]) => (lists::delete_combo, id),
         ("GET", ["models"]) => (lists::models, ""),
         ("PUT", ["models"]) => (lists::rename, ""),
         ("GET", ["models", "alias"]) => (lists::aliases, ""),
@@ -135,40 +176,71 @@ fn route(method: &str, path: &str) -> Option<(Handler, String)> {
     (!parts.contains(&"") && !taken.contains(&id.as_str())).then_some((handler, id))
 }
 
+/// The same for calls that ask others before they answer.
+fn later(method: &str, path: &str) -> Option<Later> {
+    Some(match (method, path.strip_prefix("/api/")?) {
+        ("GET", "auth/oidc/start") => |a| Box::pin(oidc::start(a)),
+        ("GET", "auth/oidc/callback") => |a| Box::pin(oidc::callback(a)),
+        ("POST", "auth/oidc/test") => |a| Box::pin(oidc::test(a)),
+        ("POST", "settings/proxy-test") => |a| Box::pin(probe::proxy(a)),
+        _ => return None,
+    })
+}
+enum Work {
+    Now(Handler),
+    Later(Later),
+}
+impl Work {
+    async fn run(&self, ask: &Ask<'_>) -> Answer {
+        match self {
+            Work::Now(handler) => blocking(|| handler(ask)),
+            Work::Later(handler) => handler(ask).await,
+        }
+    }
+}
+
 /// Answers a call; `Err` holds it as it came, for Node.
 pub async fn answer(app: &Arc<App>, request: Request) -> Result<Response, Request> {
-    let path = request.uri().path();
-    let Some((handler, id)) = route(request.method().as_str(), path) else { return Err(request) };
-    if path != PUBLIC && !blocking(|| guard::may_use_dashboard(app, request.headers())) {
+    let (method, path) = (request.method().as_str(), request.uri().path());
+    let found = later(method, path).map(|h| (Work::Later(h), String::new())).or_else(|| route(method, path).map(|(h, id)| (Work::Now(h), id)));
+    let Some((work, id)) = found else { return Err(request) };
+    if !blocking(|| may_come_in(app, method, path, request.headers())) {
         return Err(request);
     }
     let query = request.uri().query().unwrap_or_default();
     let query = url::form_urlencoded::parse(query.as_bytes()).map(|(k, v)| (k.into_owned(), v.into_owned())).collect();
-    let mut ask = Ask { app, id, query, body: Value::Null, open: vec![] };
+    let mut ask = Ask { app, id, query, headers: request.headers().clone(), body: Value::Null, sent: Ok(Value::Null), open: vec![], news: Mutex::default() };
     let reads = request.method() == Method::GET;
     if reads && path == "/api/models" {
         ask.open = app.models.open(&app.http).await;
     }
+    let takes_anything = path.starts_with("/api/auth/");
     let (request, reply) = if reads || request.method() == Method::DELETE {
-        let reply = blocking(|| handler(&ask));
+        let reply = work.run(&ask).await;
         (request, reply)
     } else {
         let size = request.headers().get(header::CONTENT_LENGTH).and_then(|v| v.to_str().ok()?.parse::<u64>().ok());
-        if size.is_none_or(|n| n > MAX_BODY) {
+        // A backup can be a large one.
+        let most = if path == "/api/settings/database" { MAX_BODY * 16 } else { MAX_BODY };
+        if size.is_none_or(|n| n > most) && !takes_anything {
             return Err(request);
         }
         let (parts, body) = request.into_parts();
-        // The client has gone when this fails.
-        let Ok(bytes) = axum::body::to_bytes(body, MAX_BODY as usize).await else { return Ok(Response::default()) };
-        let reply = match js::parse_bytes(&bytes) {
-            Ok(body) if body.is_object() => {
-                ask.body = body;
-                blocking(|| handler(&ask))
-            }
-            _ => Err(Stop::Node),
-        };
+        // The client has gone when this fails, or sends without end.
+        let Ok(bytes) = axum::body::to_bytes(body, most as usize).await else { return Ok(Response::default()) };
+        let sent = js::parse_bytes(&bytes);
+        if takes_anything {
+            ask.sent = sent.map_err(|_| json_error::message(&String::from_utf8_lossy(&bytes)));
+        } else {
+            ask.body = sent.unwrap_or_default();
+        }
+        let reply = if takes_anything || ask.body.is_object() { work.run(&ask).await } else { Err(Stop::Node) };
         (Request::from_parts(parts, Body::from(bytes)), reply)
     };
+    let news = ask.news.into_inner().unwrap_or_else(PoisonError::into_inner);
+    if news.t() {
+        app.node.tell(&news, auth::cli_token(&app.data_dir)).await;
+    }
     match reply {
         Ok(reply) | Err(Stop::Refused(reply)) => Ok(reply.into_response(Default::default())),
         Err(Stop::Node) => Err(request),
@@ -196,6 +268,10 @@ fn text<'a>(body: &'a Value, key: &str) -> Result<&'a str, Stop> {
         Value::String(s) => Ok(s),
         _ => Err(Stop::Node),
     }
+}
+/// The same for something stored: any falsy value is no text.
+fn stored_text<'a>(record: &'a Value, key: &str) -> Result<&'a str, Stop> {
+    if record.g(key).t() { text(record, key) } else { Ok("") }
 }
 /// `typeof v === "string" ? v.trim() : ""`
 fn trimmed<'a>(body: &'a Value, key: &str) -> &'a str {

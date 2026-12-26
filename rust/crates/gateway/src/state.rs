@@ -1,5 +1,6 @@
 //! What all requests share.
 
+use crate::api::login::Limiter;
 use crate::auth::Turns;
 use crate::combo::Rotations;
 use crate::http::Http;
@@ -34,6 +35,7 @@ pub struct App {
     pub models: Models,
     pub google: vertex::Known,
     pub node: Node,
+    pub logins: Limiter,
 }
 impl App {
     /// Must run inside the tokio runtime.
@@ -52,6 +54,7 @@ impl App {
             models: Models::default(),
             google: vertex::Known::default(),
             node,
+            logins: Limiter::default(),
         }
     }
     /// The answer while the circuit breaker keeps every way to a provider closed.

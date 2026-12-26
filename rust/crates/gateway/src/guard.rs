@@ -3,11 +3,10 @@
 
 use crate::reply::Reply;
 use crate::state::{blocking, App, Client};
-use crate::{auth, log};
+use crate::{auth, jwt, log};
 use axum::http::header::HeaderMap;
 use axum::http::{HeaderValue, Uri};
 use std::net::IpAddr;
-use std::path::Path;
 use vr_core::js::{self, J, Value};
 use vr_store::settings;
 
@@ -78,7 +77,7 @@ fn is_loopback(host: &str) -> bool {
     matches!(name.strip_prefix("::ffff:").unwrap_or(name), "localhost" | "127.0.0.1" | "::1")
 }
 /// `isLocalRequest(request)`
-fn is_local(headers: &HeaderMap) -> bool {
+pub fn is_local(headers: &HeaderMap) -> bool {
     let origin = get(headers, "origin");
     get(headers, "x-9r-via-proxy").is_empty()
         && is_loopback(&get(headers, "x-9r-real-ip"))
@@ -126,45 +125,45 @@ pub fn may_use_models(app: &App, settings: &Value, headers: &HeaderMap, uri: &Ur
 
 // ── the dashboard ───────────────────────────────────────────────────────────
 
-/// Whether a token is one the dashboard made for somebody who signed in
-/// (`verifyDashboardAuthToken`), and still good.
-fn is_session(token: &str, secret: &[u8], now: f64) -> bool {
-    let Some((signed, signature)) = token.rsplit_once('.') else { return false };
-    let Some((header, claims)) = signed.split_once('.') else { return false };
-    let own = js::hmac_sha256(secret, signed.as_bytes());
-    // Every byte is compared, so the time taken says nothing.
-    let is_ours = js::b64url_decode(signature).is_some_and(|s| s.len() == own.len() && s.iter().zip(own).fold(0, |d, (a, b)| d | (a ^ b)) == 0);
-    let json = |part: &str| js::b64url_decode(part).and_then(|b| js::parse_bytes(&b).ok()).filter(Value::is_object).unwrap_or_default();
-    if secret.is_empty() || !is_ours {
-        return false;
-    }
-    let (header, claims) = (json(header), json(claims));
-    header.g("alg") == "HS256"
-        && !header.has("crit")
-        && claims.g("authenticated") == &Value::Bool(true)
-        && (!claims.has("iat") || claims.g("iat").num().is_some())
-        && claims.g("exp").num().is_some_and(|t| t > now)
-        && (!claims.has("nbf") || claims.g("nbf").num().is_some_and(|t| t <= now))
+/// A cookie by its name; the last one counts.
+pub fn cookie(headers: &HeaderMap, name: &str) -> Option<String> {
+    let all = get(headers, "cookie");
+    let own = |c: &str| js::percent_decode(c.trim_start_matches(' ').strip_prefix(name)?.strip_prefix('=')?).into();
+    all.split(';').filter_map(own).filter_map(|v: Vec<u8>| String::from_utf8(v).ok()).last()
 }
-/// The secret behind those tokens. Node makes one when there is none yet.
-fn session_secret(data_dir: &Path) -> Vec<u8> {
-    let own = js::env("JWT_SECRET").filter(|s| !s.is_empty());
-    own.or_else(|| std::fs::read_to_string(data_dir.join("jwt-secret")).ok().map(|s| js::trim(&s).to_owned())).unwrap_or_default().into_bytes()
+fn signed(app: &App, headers: &HeaderMap, name: &str) -> Option<Value> {
+    let token = cookie(headers, name).filter(|t| !t.is_empty())?;
+    jwt::read(&token, &jwt::secret(&app.data_dir), js::now_s() as f64)
 }
-/// `isAuthenticated(request)`, or a tool of this gateway's own. Who is refused
-/// here goes to Node, which checks again.
+/// What is known about somebody who signed in. Node takes any token of its own.
+pub fn session(app: &App, headers: &HeaderMap) -> Option<Value> {
+    signed(app, headers, "auth_token").filter(is_session)
+}
+fn is_session(claims: &Value) -> bool {
+    claims.g("authenticated") == &Value::Bool(true)
+}
+/// Whether this is somebody who has to choose a password first.
+pub fn may_change_password(app: &App, headers: &HeaderMap) -> bool {
+    signed(app, headers, "password_change").is_some_and(|c| c.g("scope") == "password-change")
+}
+/// A tool of this gateway's own.
+pub fn is_own_tool(app: &App, headers: &HeaderMap) -> bool {
+    auth::trusted(&app.data_dir, &object(headers)) == Some(true)
+}
+/// `isAuthenticated(request)`, or a tool of this gateway's own.
 pub fn may_use_dashboard(app: &App, headers: &HeaderMap) -> bool {
-    let cookies = get(headers, "cookie");
-    // The last one of a name counts.
-    let token = cookies.split(';').filter_map(|c| js::trim(c).strip_prefix("auth_token=")).last();
-    token.is_some_and(|t| is_session(t, &session_secret(&app.data_dir), js::now_s() as f64))
-        || auth::trusted(&app.data_dir, &object(headers)) == Some(true)
+    session(app, headers).is_some()
+        || is_own_tool(app, headers)
         || blocking(|| settings::get(&app.db)).is_ok_and(|s| s.g("requireLogin") == &Value::Bool(false))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn is_session(token: &str, secret: &[u8], now: f64) -> bool {
+        jwt::read(token, secret, now).is_some_and(|c| super::is_session(&c))
+    }
 
     fn seen(peer: &str, sent: &[(&'static str, &'static str)]) -> (String, bool, bool) {
         let mut h = HeaderMap::new();

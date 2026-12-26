@@ -30,7 +30,8 @@ processes use the same SQLite database.
 | `/v1/embeddings`, `/v1/systemone`, `/v1/images/generations`, `/v1/audio/speech`, `/v1/audio/transcriptions`, `/v1/search`, `/v1/web/fetch`, `/v1/videos/*` | `src/sse/handlers`, `open-sse/handlers` | done for API-key providers |
 | Server, proxy to Node, live usage, console log, circuit breakers | `src/app/api`, `custom-server.js` | done |
 | `/v1/audio/voices` | `src/app/api/v1` | on Node: it asks the dashboard API |
-| Dashboard API, what only needs the database: keys, models, reading combos and settings, usage, prices, proxies, the user's own servers, accounts | `src/app/api` | done |
+| Dashboard API, what only needs the database: keys, models, combos, settings, backups, usage, prices, proxies, the user's own servers, accounts | `src/app/api` | done |
+| Signing in with a password or with OpenID Connect, the wait after failed attempts, changing the password | `src/app/api/auth`, `src/lib/auth` | done |
 | Dashboard API, the rest | `src/app/api` | on Node, see below |
 | Dashboard pages | `src/app` | stays React, served by Node |
 
@@ -73,6 +74,10 @@ processes on one database need. Without them nothing changes in Node.
   from the dashboard), the gateway ends too.
 - SIGTERM or SIGINT ends Node first, then writes what is left and ends.
 
+- What the gateway writes and Node keeps in its memory too, it tells Node:
+  `POST /api/gateway/changed`, with the token of the command line tools. Node then
+  applies the outbound proxy, starts rotations anew and forgets its model list.
+
 ### What goes to Node
 
 - providers that stay on Node (below), OAuth connections with a refresh token,
@@ -92,8 +97,7 @@ processes on one database need. Without them nothing changes in Node.
 - bodies that make the JS code stumble (`null`, a number for a list), because its
   error texts name variables of the minified build;
 - recordings and videos of more than 100 MB or of unknown size;
-- of the dashboard's calls: login and passwords, changes to combos and settings
-  (Node has to apply them to itself), backups, everything that asks a provider
+- of the dashboard's calls: everything that asks a provider
   (tests, model lists, OAuth, quotas) or touches the machine (tunnels, CLI tools,
   MCP, Headroom, updates). `route` in `crates/gateway/src/api/mod.rs` names the
   ones answered here; anything unusual in one of them goes to Node as it came.
@@ -129,6 +133,13 @@ Towards clients:
   circuit breakers) are not compressed.
 - Input that no client sends, such as `messages: "x"`, can give another error
   text.
+
+- The gateway counts failed logins by itself; the count of Node does not matter
+  behind it.
+- A backup needs the password again unless the call carries the right token of
+  the command line tools. Node is content with any text in that header.
+- An OpenID token that names another visit (`nonce`) is refused. Node does not
+  look at it. Signatures with ES512 and ML-DSA are not known here.
 
 Towards providers:
 

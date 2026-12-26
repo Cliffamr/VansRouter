@@ -1,7 +1,7 @@
 //! The provider call: port of `executors/{base,default,azure,ollama-local,xiaomi-tokenplan}.js`.
 
 use crate::bedrock::{self, Frames};
-use crate::http::{self, Call, Failed, Headers, Http, Route};
+use crate::http::{self, Call, Redirects, Failed, Headers, Http, Route};
 use crate::kinds::wire;
 use crate::reply::Chunks;
 use crate::state::App;
@@ -675,7 +675,7 @@ async fn send(http: &Http, r: &Request<'_>, ready: &Ready, cancel: &Cancellation
 async fn once(app: &App, r: &Request<'_>, ready: &Ready, cancel: &CancellationToken) -> Result<Upstream, Thrown> {
     let mut call = Call::post(&ready.url, ready.headers.clone(), ready.text.clone(), r.route);
     let signed = bedrock::serves(r.provider);
-    call.redirects = !signed;
+    call.redirects = if signed { Redirects::Fail } else { Redirects::Follow };
     // Vertex may take as long as it wants to begin.
     let limit = if signed { connect_timeout(r.provider) } else { Duration::MAX };
     let answer = tokio::select! {

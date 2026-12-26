@@ -1,6 +1,5 @@
 //! `/api/models` and `/api/combos`: which models there are, what they are called
-//! and which are switched off. Changes to combos go to Node, whose own combos
-//! have to start their rotation anew.
+//! and which are switched off.
 
 use super::{done, name, ok, refuse, text, Answer, Ask, Stop};
 use std::collections::HashSet;
@@ -18,6 +17,75 @@ pub fn combo(ask: &Ask) -> Answer {
         Some(combo) => ok(&combo),
         None => refuse(404, "Combo not found"),
     }
+}
+/// `VALID_NAME_REGEX`
+fn combo_name(body: &Value) -> Result<&str, Stop> {
+    let name = text(body, "name")?;
+    if name.chars().all(|c| c.is_ascii_alphanumeric() || "_.-".contains(c)) { Ok(name) } else { refuse(400, "Name can only contain letters, numbers, -, _ and .") }
+}
+/// `validateContextLength(value)`
+fn context_length(v: &Value) -> Result<Value, Stop> {
+    const MOST: f64 = 2_000_000.0;
+    let n = match v {
+        Value::Null => return Ok(Value::Null),
+        Value::String(s) if s.is_empty() => return Ok(Value::Null),
+        Value::Array(_) | Value::Object(_) => return Err(Stop::Node),
+        v => js::to_number(v),
+    };
+    if !n.is_finite() || n.fract() != 0.0 || n <= 0.0 {
+        return refuse(400, "context_length must be a positive integer");
+    }
+    if n > MOST { refuse(400, "context_length must not exceed 2000000") } else { Ok(js::n(n)) }
+}
+/// Rotations of these combos start anew, here and in Node.
+fn combos_changed(ask: &Ask, names: &[&Value]) {
+    let names: Vec<Value> = names.iter().filter(|n| n.t()).map(|n| (*n).clone()).collect();
+    names.iter().for_each(|n| ask.app.rotations.reset(Some(n.s())));
+    ask.app.models.forget();
+    ask.tell(obj! { "combos": names, "models": true });
+}
+fn is_taken(ask: &Ask, name: &str) -> Result<bool, Stop> {
+    Ok(combos::by_name(&ask.app.db, name)?.is_some_and(|c| c.g("id").s() != ask.id))
+}
+pub fn create_combo(ask: &Ask) -> Answer {
+    let body = &ask.body;
+    if !body.g("name").t() {
+        return refuse(400, "Name is required");
+    }
+    let name = combo_name(body)?;
+    let mut new = obj! { "name": name, "kind": text(body, "kind")?, "models": body.g("models").clone() };
+    new.set("context_length", if body.g("context_length").is_null() { Value::Null } else { context_length(body.g("context_length"))? });
+    if is_taken(ask, name)? {
+        return refuse(400, "Combo name already exists");
+    }
+    let made = combos::create(&ask.app.db, &new)?;
+    combos_changed(ask, &[]);
+    super::made(&made)
+}
+pub fn change_combo(ask: &Ask) -> Answer {
+    let mut body = ask.body.clone();
+    if body.g("name").t() && is_taken(ask, combo_name(&ask.body)?)? {
+        return refuse(400, "Combo name already exists");
+    }
+    if body.has("context_length") {
+        body.set("context_length", context_length(ask.body.g("context_length"))?);
+    }
+    // Columns for texts, which only Node fills with something else.
+    for key in ["name", "kind"] {
+        text(&body, key)?;
+    }
+    let before = combos::get(&ask.app.db, &ask.id)?.unwrap_or_default();
+    let Some(combo) = combos::update(&ask.app.db, &ask.id, &body)? else { return refuse(404, "Combo not found") };
+    combos_changed(ask, &[before.g("name"), combo.g("name")]);
+    ok(&combo)
+}
+pub fn delete_combo(ask: &Ask) -> Answer {
+    let before = combos::get(&ask.app.db, &ask.id)?.unwrap_or_default();
+    if !combos::delete(&ask.app.db, &ask.id)? {
+        return refuse(404, "Combo not found");
+    }
+    combos_changed(ask, &[before.g("name")]);
+    done()
 }
 
 // ── all models ──────────────────────────────────────────────────────────────

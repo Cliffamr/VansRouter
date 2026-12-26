@@ -2,9 +2,10 @@
 // (nodes, accounts, combos, keys), which are removed again afterwards.
 import fs from "node:fs";
 import { FRAMED, PRIVATE, serviceAccount, userAccount } from "./cloud.mjs";
-import { dashboard } from "./dashboard.mjs";
+import { CLI, dashboard } from "./dashboard.mjs";
 import { PIXEL } from "./media.mjs";
 import { SCRIPTS } from "./mock.mjs";
+import { SERVICE, signIn } from "./sign-in.mjs";
 
 const read = (name) => JSON.parse(fs.readFileSync(new URL(`../../crates/core/data/${name}.json`, import.meta.url)));
 
@@ -875,5 +876,6 @@ add("before/open", () => ({ settings: { allowRemoteNoApiKey: true }, steps: ["/v
 add("models/root", (rows) => { builtin(rows, "deepseek", ["ok"]); return [get("/v1"), get("/v1/v1"), get("/api/v1"), get("/v1/"), get("/v1?x=1"), { method: "POST", path: "/v1", body: {} }]; });
 
 dashboard({ add, account, builtin, compatible, combo, key, get, post, later, FAR, models, REGISTRY });
+signIn({ add, account, combo, key, get, post, FAR, CLI });
 
-export const HOSTS = [...["us-east-1", "eu-west-1"].map((r) => `bedrock-runtime.${r}.amazonaws.com`), "oauth2.googleapis.com", ...new Set([...JSON.stringify([PROVIDERS, MEDIA]).matchAll(/https:\/\/([a-zA-Z0-9.-]+[a-zA-Z0-9])/g)].map((m) => m[1]))];
+export const HOSTS = [...["us-east-1", "eu-west-1"].map((r) => `bedrock-runtime.${r}.amazonaws.com`), "oauth2.googleapis.com", SERVICE, ...new Set([...JSON.stringify([PROVIDERS, MEDIA]).matchAll(/https:\/\/([a-zA-Z0-9.-]+[a-zA-Z0-9])/g)].map((m) => m[1]))];
