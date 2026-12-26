@@ -12,6 +12,7 @@ import { cases, HOSTS } from "./cases.mjs";
 import { differences, firstDifference } from "./compare.mjs";
 import { CLI } from "./dashboard.mjs";
 import { install } from "./devin.mjs";
+import { speak } from "./voices.mjs";
 import { startMock } from "./mock.mjs";
 import { furnish, kept } from "./profiles.mjs";
 import { api, arg, call, start, wait } from "./servers.mjs";
@@ -54,6 +55,7 @@ function insert(db, rows) {
   }
   for (const [scope, key, value] of r.kv) db.prepare("INSERT OR REPLACE INTO kv VALUES (?,?,?)").run(scope, key, JSON.stringify(value));
   for (const p of r.pools) db.prepare("INSERT INTO proxyPools VALUES (?,?,?,?,?,?)").run(p.id, p.isActive, p.testStatus, JSON.stringify(p.data), DATE, p.updatedAt || DATE);
+  for (const f of r.unfit || []) db.prepare("INSERT INTO proxyPoolFitness (poolId,scope,until,reason,createdAt,updatedAt) VALUES (?,?,?,?,?,?)").run(...f, DATE, DATE);
   for (const u of r.usage) db.prepare("INSERT INTO usageHistory (timestamp,provider,model,connectionId,apiKey,endpoint,promptTokens,completionTokens,cost,status,tokens) VALUES (?,?,?,?,?,?,?,?,?,?,?)").run(u.timestamp, u.provider, u.model, u.connectionId, u.apiKey, u.endpoint, u.promptTokens, u.completionTokens, u.cost, u.status, typeof u.tokens === "string" || u.tokens === null ? u.tokens : JSON.stringify(u.tokens));
   for (const { ago, data } of r.days) {
     // The servers run in Jakarta's time, which has no summer.
@@ -65,7 +67,7 @@ function insert(db, rows) {
 }
 function clean(db) {
   db.exec("BEGIN IMMEDIATE");
-  for (const t of ["providerNodes", "providerConnections", "combos", "apiKeys", "requestDetails", "usageHistory", "usageDaily", "cachedProviderModels", "proxyPools"]) db.exec(`DELETE FROM ${t}`);
+  for (const t of ["providerNodes", "providerConnections", "combos", "apiKeys", "requestDetails", "usageHistory", "usageDaily", "cachedProviderModels", "proxyPools", "proxyPoolFitness"]) db.exec(`DELETE FROM ${t}`);
   db.exec("DELETE FROM kv WHERE scope IN ('customModels','disabledModels','modelAliases','pricing')");
   db.exec("COMMIT");
 }
@@ -139,7 +141,7 @@ async function play(side, port) {
       accounts: rows("SELECT id,isActive,data,updatedAt FROM providerConnections ORDER BY rowid").map((r) => ({ ...r, data: JSON.parse(r.data) })),
       usage: rows("SELECT timestamp,provider,model,connectionId,apiKey,apiKeyName,endpoint,promptTokens,completionTokens,cost,status,tokens,meta FROM usageHistory ORDER BY id"),
       details: rows("SELECT provider,model,connectionId,apiKey,apiKeyName,status,data FROM requestDetails ORDER BY rowid").map((r) => ({ ...r, data: c.rows.details.length ? r.data : JSON.parse(r.data) })),
-      records: Object.fromEntries(["apiKeys", "combos", "providerNodes", "proxyPools", "kv", "usageDaily", "settings"].filter((t) => (t !== "usageDaily" || c.name.startsWith("dashboard/")) && (t !== "settings" || c.fresh)).map((t) => [t, rows(`SELECT * FROM ${t} ORDER BY rowid`)])),
+      records: Object.fromEntries(["apiKeys", "combos", "providerNodes", "proxyPools", "proxyPoolFitness", "kv", "usageDaily", "settings"].filter((t) => (t !== "usageDaily" || c.name.startsWith("dashboard/")) && (t !== "settings" || c.fresh)).map((t) => [t, rows(`SELECT * FROM ${t} ORDER BY rowid`)])),
       ...(c.name.startsWith("bedrock/profile/") ? { files: kept(s.dir) } : {}),
       log: s.log.slice(from).filter((l) => !NOISE.test(l.line)),
     });
@@ -167,6 +169,7 @@ if (!fs.existsSync(path.join(work, "base/db/data.sqlite"))) {
   db.close();
   furnish(path.join(work, "base"));
   install(path.join(work, "base"));
+  speak(path.join(work, "base"));
 }
 const sides = {};
 for (const side of ["node", "rust"]) {

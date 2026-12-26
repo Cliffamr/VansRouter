@@ -3,6 +3,7 @@
 
 #[macro_use]
 pub mod re;
+pub mod intl;
 pub mod js;
 pub mod json_error;
 pub mod tables;

@@ -5,7 +5,7 @@ import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { settle } from "./linking.mjs";
-import { honest } from "./opencode.mjs";
+import { honest, isDecoy } from "./opencode.mjs";
 import { level } from "./profiles.mjs";
 import { known, tidy } from "./sign-in.mjs";
 
@@ -36,6 +36,7 @@ function plain(value) {
     .replace(/127\.0\.0\.1:\d+/g, "127.0.0.1:<port>")
     .replace(/\$2[aby]\$10\$[./\w]{53}/g, "<hash>")
     .replace(/code=kode-1\.[\w-]{22}/g, "code=kode-1.<nonce>").replace(/code_verifier=[\w-]{43}/g, "code_verifier=<random>").replace(/(elapsedMs\\":)\d+/g, "$1<n>")
+    .replace(/\brelay-m[0-9a-z]{7}\b/g, "relay-<ms>")
     .replace(/-{4}formdata-[\w-]+/g, "<boundary>")
     .replace(/\bsk-([0-9a-f]{16})-([0-9a-z]{6})-([0-9a-f]{8})\b/g, (m, machine, id, sum) => (sum === sumOf(machine + id) ? `sk-${machine}-<id>` : m));
 }
@@ -58,7 +59,7 @@ function unclocked(answer) {
 // opens after five failures in 30 s; if after fewer, it still counts those of the
 // cases before, and how many fall into that time depends on the speed.
 const KNOWN = /\[TOKEN_REFRESH\] (Retry \d|Attempt \d|All \d retry)|\[PENDING\] END \(ERROR\)|\[ClaudeHeaders\]|Bedrock stream read failed: This operation was aborted|failed to pipe response|circuit breaker opened after [1-4] failures/;
-const line = (l) => l.replace(/(bin=)\S+?\/(node|rust)\//, "$1<home>/").replace("OpenCode free lane overloaded", "OpenCode overloaded").replace(/(proactively \{"provider":"[\w-]+","expiresIn":)-?\d+/, "$1<n>").replace(/( ct=\S+.* cl=)(\d+|\?)$/, "$1<n>").replace(/(SSE→JSON failed: TypeError: terminated).*/, "$1").replace(/\[(\[ProviderFailure\] .*)\] undefined$/, "$1").replace(/(Failed to parse JSON from \S+:) (?!terminated|Unexpected end of JSON input).*/, "$1 <why>");
+const line = (l) => l.replace(/^(Error deploying .* relay: )\w*Error: /, "$1").replace(/^(Cloudflare \S+( \S+)? error: ).*/, "$1").replace(/(bin=)\S+?\/(node|rust)\//, "$1<home>/").replace("OpenCode free lane overloaded", "OpenCode overloaded").replace(/(proactively \{"provider":"[\w-]+","expiresIn":)-?\d+/, "$1<n>").replace(/( ct=\S+.* cl=)(\d+|\?)$/, "$1<n>").replace(/(SSE→JSON failed: TypeError: terminated).*/, "$1").replace(/\[(\[ProviderFailure\] .*)\] undefined$/, "$1").replace(/(Failed to parse JSON from \S+:) (?!terminated|Unexpected end of JSON input).*/, "$1 <why>");
 /** Requests that run side by side finish in any order. */
 const ordered = (list) => {
   const key = (x) => JSON.stringify(x).replace(/\d{4}-\d\d-\d\dT[\d:.]+Z|\[\d\d:\d\d:\d\d\]|\b1[789]\d{8,11}\b|\d+ms|"(id|ttft|total)":("[^"]*"|\d+)/g, "");
@@ -67,6 +68,8 @@ const ordered = (list) => {
 /** Where the gateway does better on purpose: for which cases, what its result
  *  must be like there, and what has to be the same all the same. */
 const BETTER = [
+  // Node asks itself for these voices, without the login it wants.
+  [/^dashboard\/voices\/login-public$/, (r) => r.answers[0].status === 200 && r.answers[0].body.includes('"model":"dg/aura-asteria-en"') && r.calls.length === 1, ["accounts"]],
   // An event stream that answers a JSON request and is cut crashes Node's route:
   // an empty 500, or "Invalid JSON body" for Responses clients. The gateway
   // answers 502 and tries the next account.
@@ -95,6 +98,8 @@ const BETTER = [
   // over a connection that breaks.
   [/^dashboard\/check\/renewed-in-vain\/cline$/, (r) => r.accounts.every((a) => /-baru$/.test(a.data.accessToken) && a.data.testStatus === "error") && r.calls.filter((c) => c.body).length === 6, ["usage"]],
   [/^dashboard\/check\/signed-in\/cline$/, (r) => r.answers[8].body.includes('"error":"fetch failed"') && r.accounts[8].data.testStatus === "error", ["calls"]],
+  // Node asks npm past the proxy of the environment, which the tests stand behind.
+  [/^dashboard\/small\/server/, (r) => r.answers.filter((a) => a.body.includes('"latestVersion":"99.1.0","hasUpdate":true')).length > 0 && r.calls.length <= 1, ["log"]],
   [/^search\/own-address\/moved-inside$/, (r) => r.answers[0].status === 502 && r.answers[0].body.includes("Blocked URL: private IP") && r.calls.length === 1, ["usage"]],
 ];
 /** Node sends the text "[object FormData]" to Cloudflare in place of the form:
@@ -113,11 +118,28 @@ const PARALLEL = /^(combo\/(fusion|timeout|(node|unknown)-member)|key\/|(dashboa
 const PICKED = ["connectionProxyEnabled", "connectionProxyUrl", "connectionNoProxy", "connectionProxyPoolId", "vercelRelayUrl", "proxyPoolId", "noFitPool", "strictProxy"];
 const unpicked = ({ data: { providerSpecificData: own, ...data }, ...a }) => ({ ...a, data: { ...data, providerSpecificData: own && Object.fromEntries(Object.entries(own).filter(([k]) => !PICKED.includes(k))) } });
 const sorted = (v) => (v && typeof v === "object" && !Array.isArray(v) ? Object.fromEntries(Object.entries(v).sort(([a], [b]) => (a < b ? -1 : 1)).map(([k, x]) => [k, sorted(x)])) : v);
+const OWN = /^(x-opencode-.*|user-agent|x-platform-version|content-type|accept|originator|version|session_id)$/i;
+function shownOnly(text) {
+  const all = JSON.parse(text);
+  if (all.result?.headers) all.result.headers = Object.fromEntries(Object.entries(all.result.headers).filter(([k]) => !OWN.test(k)).sort());
+  if (all.result?.body?.tools) all.result.body.tools = all.result.body.tools.filter((t) => !isDecoy(t));
+  return JSON.stringify(all)
+    .replace(/[\da-f]{8}-[\da-f]{4}-[\da-f]{4}-[\da-f]{4}-[\da-f]{12}(\d{13})?/g, "<id>").replace(/"project":"\w+-\w+-[\da-f]{5}"/g, '"project":"<x>"').replace(/"requestId":"agent\/[^"]*"/g, '"requestId":"<x>"')
+    .replace(/"sessionId":"-\d+"/g, '"sessionId":"<x>"').replace(/"x-iflow-(timestamp|signature)":"\w+"/g, '"x-iflow-$1":"<x>"');
+}
+/** With one account that is locked for 30 s, whether the test gives up after 30 s
+ *  or the chat before that is chance. */
+const WAITED = /Test timed out after|Rate limit reached across 1 accounts/;
 function view(r, name) {
-  r = { ...r, calls: r.calls.filter((c) => !CATALOGUE(c) && !DIRECTIONS(c)) };
+  r = { ...r, calls: r.calls.filter((c) => !DIRECTIONS(c)) };
   // An end that is no time is `null` there, and here not written down.
   if (/^dashboard\/link\/code\/cline-flawed$/.test(name)) r = { ...r, accounts: r.accounts.map(({ data: { expiresIn, ...data }, ...a }) => ({ ...a, data: { ...data, ...(expiresIn === null ? {} : { expiresIn }) } })) };
   if (/^bedrock\/profile\//.test(name)) r = level(r);
+  if (/^speech\/local\//.test(name)) r = JSON.parse(JSON.stringify(r).replace(/\/tmp\/tts-\w+/g, "/tmp/tts-<x>"));
+  if (/^dashboard\/check\/ping\//.test(name)) r = { ...r, answers: r.answers.map((a) => (WAITED.test(a.body) ? { ...a, body: "<waited>" } : a)), log: r.log.filter((l) => !/client disconnected during cooldown|all accounts rate-limited — waited|fallback attempt limit reached|all 1 accounts locked/.test(l.line)) };
+  // Each request is given ids of its own there, and the names providers get are
+  // compared where they are really asked.
+  if (/^dashboard\/translator\/step3\//.test(name)) r = { ...r, calls: r.calls.filter((c) => c.host !== "api.github.com"), answers: r.answers.map((a) => ({ ...a, body: shownOnly(a.body) })) };
   if (/^renewal\/nous\//.test(name)) r = { ...r, accounts: r.accounts.map(unpicked) };
   if (PARALLEL.test(name)) r = { ...r, calls: ordered(r.calls), usage: ordered(r.usage), details: ordered(r.details), log: ordered(r.log) };
   // Whether a stream ends before or after the combo says it began is chance.
@@ -126,10 +148,15 @@ function view(r, name) {
   // object over several lines is left out.
   const log = (from) => r.log.filter((l) => l.from === from && !KNOWN.test(l.line)).map((l) => line(l.line)).filter((l) => !/^(\s|\})/.test(l))
     .filter((l) => !ASKED.test(name) || !l.includes("📥")).map((l) => (ASKED.test(name) ? l.replace(/ POST \S+ → /, " POST … → ") : l));
+  // So do proxies of one millisecond.
+  if (/\/(import|deploy)\//.test(name)) {
+    const byName = (list) => [...list].sort((a, b) => (a.name + a.proxyUrl < b.name + b.proxyUrl ? -1 : 1));
+    r = { ...r, answers: r.answers.map((a) => (a.body.startsWith('{"proxyPools":') ? { ...a, body: JSON.stringify({ proxyPools: byName(JSON.parse(a.body).proxyPools) }) } : a)) };
+  }
   // What is added up over a day names the models in the order they finished.
-  if (/\/ping-all$/.test(name)) r = { ...r, records: { ...r.records, usageDaily: r.records.usageDaily.map((d) => ({ ...d, data: sorted(JSON.parse(d.data)) })) } };
+  if (/\/ping-all$/.test(name)) r = { ...r, accounts: r.accounts.map(sorted), records: { ...r.records, usageDaily: r.records.usageDaily.map((d) => ({ ...d, data: JSON.parse(JSON.stringify(sorted(JSON.parse(d.data))).replace(/"rawModel":"[^"]*"/g, '"rawModel":"<last>"')) })) } };
   // Node writes these to its console in another shape when an account is tried out.
-  if (/^dashboard\/check\/renewed/.test(name)) r = { ...r, log: r.log.filter((l) => !/TOKEN_REFRESH|Error refreshing cline token/.test(l.line)) };
+  if (/^dashboard\/(check\/renewed|plan\/)/.test(name)) r = { ...r, log: r.log.filter((l) => !/TOKEN_REFRESH|Error refreshing cline token/.test(l.line)) };
   // For JSON one side counts, the other sends it in pieces.
   const length = (h) => (/^audio/.test(h["content-type"]) ? { "content-length": h["content-length"] } : {});
   const pick = (h, keys) => Object.fromEntries(keys.filter((k) => h[k] !== undefined).map((k) => [k, h[k]]));
@@ -150,6 +177,8 @@ function view(r, name) {
 /** The kinds of result that differ, with the text to show. */
 export function differences(name, node, rust) {
   if (node.calls.some(FORMLESS)) rust = { ...rust, calls: rust.calls.map((c, i) => (node.calls[i] && FORMLESS(node.calls[i]) && /^multipart/.test(c.headers["content-type"]) ? { ...c, body: node.calls[i].body, headers: { ...c.headers, "content-type": node.calls[i].headers["content-type"] } } : c)) };
+  // Left out first: what follows compares the calls one by one.
+  [node, rust] = [node, rust].map((r) => ({ ...r, calls: r.calls.filter((c) => !CATALOGUE(c)) }));
   [node, rust] = honest(node, rust);
   const [a, b] = [view(node, name), view(rust, name)];
   const kinds = BETTER.find(([cases, good]) => cases.test(name) && good(rust))?.[2] || Object.keys(a);

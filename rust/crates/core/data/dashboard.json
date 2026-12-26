@@ -1,0 +1,588 @@
+{
+ "presets": {
+  "cursor": [
+   {
+    "name": "default",
+    "models": [
+     "cu/default"
+    ]
+   },
+   {
+    "name": "claude-4.5-opus-high-thinking",
+    "models": [
+     "cu/claude-4.5-opus-high-thinking"
+    ]
+   },
+   {
+    "name": "claude-4.5-opus-high",
+    "models": [
+     "cu/claude-4.5-opus-high"
+    ]
+   },
+   {
+    "name": "claude-4.5-sonnet-thinking",
+    "models": [
+     "cu/claude-4.5-sonnet-thinking"
+    ]
+   },
+   {
+    "name": "claude-4.5-sonnet",
+    "models": [
+     "cu/claude-4.5-sonnet"
+    ]
+   },
+   {
+    "name": "claude-4.5-haiku",
+    "models": [
+     "cu/claude-4.5-haiku"
+    ]
+   },
+   {
+    "name": "claude-4.5-opus",
+    "models": [
+     "cu/claude-4.5-opus"
+    ]
+   },
+   {
+    "name": "gpt-5.2-codex",
+    "models": [
+     "cu/gpt-5.2-codex"
+    ]
+   },
+   {
+    "name": "claude-4.6-opus-max",
+    "models": [
+     "cu/claude-4.6-opus-max"
+    ]
+   },
+   {
+    "name": "claude-4.6-sonnet-medium-thinking",
+    "models": [
+     "cu/claude-4.6-sonnet-medium-thinking"
+    ]
+   },
+   {
+    "name": "kimi-k2.5",
+    "models": [
+     "cu/kimi-k2.5"
+    ]
+   },
+   {
+    "name": "gemini-3-flash-preview",
+    "models": [
+     "cu/gemini-3-flash-preview"
+    ]
+   },
+   {
+    "name": "gpt-5.2",
+    "models": [
+     "cu/gpt-5.2"
+    ]
+   },
+   {
+    "name": "gpt-5.3-codex",
+    "models": [
+     "cu/gpt-5.3-codex"
+    ]
+   },
+   {
+    "name": "composer-2.5",
+    "models": [
+     "cu/composer-2.5"
+    ]
+   }
+  ],
+  "claude": [
+   {
+    "name": "claude-opus-4-8",
+    "models": [
+     "cc/claude-opus-4-8"
+    ]
+   },
+   {
+    "name": "claude-opus-4-7",
+    "models": [
+     "cc/claude-opus-4-7"
+    ]
+   },
+   {
+    "name": "claude-opus-4-6",
+    "models": [
+     "cc/claude-opus-4-6"
+    ]
+   },
+   {
+    "name": "claude-sonnet-4-6",
+    "models": [
+     "cc/claude-sonnet-4-6"
+    ]
+   },
+   {
+    "name": "claude-opus-4-5-20251101",
+    "models": [
+     "cc/claude-opus-4-5-20251101"
+    ]
+   },
+   {
+    "name": "claude-sonnet-4-5-20250929",
+    "models": [
+     "cc/claude-sonnet-4-5-20250929"
+    ]
+   },
+   {
+    "name": "claude-haiku-4-5-20251001",
+    "models": [
+     "cc/claude-haiku-4-5-20251001"
+    ]
+   },
+   {
+    "name": "claude-opus-5-5",
+    "models": [
+     "cc/claude-opus-5-5"
+    ]
+   },
+   {
+    "name": "claude-opus-5",
+    "models": [
+     "cc/claude-opus-5"
+    ]
+   },
+   {
+    "name": "claude-sonnet-5",
+    "models": [
+     "cc/claude-sonnet-5"
+    ]
+   },
+   {
+    "name": "claude-haiku-5-5",
+    "models": [
+     "cc/claude-haiku-5-5"
+    ]
+   },
+   {
+    "name": "claude-fable-5-2",
+    "models": [
+     "cc/claude-fable-5-2"
+    ]
+   },
+   {
+    "name": "claude-fable-5",
+    "models": [
+     "cc/claude-fable-5"
+    ]
+   },
+   {
+    "name": "claude-sonnet-5-5",
+    "models": [
+     "cc/claude-sonnet-5-5"
+    ]
+   },
+   {
+    "name": "fable",
+    "models": [
+     "cc/claude-fable-5"
+    ]
+   },
+   {
+    "name": "opus",
+    "models": [
+     "cc/claude-opus-4-8"
+    ]
+   },
+   {
+    "name": "sonnet",
+    "models": [
+     "cc/claude-sonnet-5"
+    ]
+   },
+   {
+    "name": "haiku",
+    "models": [
+     "cc/claude-haiku-4-5-20251001"
+    ]
+   },
+   {
+    "name": "default",
+    "models": [
+     "cc/claude-sonnet-5"
+    ]
+   },
+   {
+    "name": "opusplan",
+    "models": [
+     "cc/claude-opus-4-8"
+    ]
+   }
+  ]
+ },
+ "locales": [
+  "en",
+  "vi",
+  "zh-CN",
+  "zh-TW",
+  "ja",
+  "pt-BR",
+  "pt-PT",
+  "ko",
+  "es",
+  "de",
+  "fr",
+  "he",
+  "ar",
+  "ru",
+  "pl",
+  "cs",
+  "nl",
+  "tr",
+  "uk",
+  "tl",
+  "id",
+  "th",
+  "hi",
+  "bn",
+  "ur",
+  "fa",
+  "ro",
+  "sv",
+  "it",
+  "el",
+  "hu",
+  "fi",
+  "da",
+  "no"
+ ],
+ "ollamaModels": {
+  "models": [
+   {
+    "name": "llama3.2",
+    "modified_at": "2025-12-26T00:00:00Z",
+    "size": 2000000000,
+    "digest": "abc123def456",
+    "details": {
+     "format": "gguf",
+     "family": "llama",
+     "parameter_size": "3B",
+     "quantization_level": "Q4_K_M"
+    }
+   },
+   {
+    "name": "qwen2.5",
+    "modified_at": "2025-12-26T00:00:00Z",
+    "size": 4000000000,
+    "digest": "def456abc123",
+    "details": {
+     "format": "gguf",
+     "family": "qwen",
+     "parameter_size": "7B",
+     "quantization_level": "Q4_K_M"
+    }
+   }
+  ]
+ },
+ "proxySources": {
+  "freeproxydb": {
+   "id": "freeproxydb",
+   "label": "FreeProxyDB",
+   "protocols": [
+    "http",
+    "socks5"
+   ],
+   "supportsCountry": true,
+   "supportsAnonymity": true,
+   "supportsHttpsOnly": true,
+   "supportsMaxSpeed": true,
+   "supportsOrderBy": true,
+   "orderByOptions": [
+    {
+     "value": "success",
+     "label": "Best success rate"
+    },
+    {
+     "value": "latency",
+     "label": "Fastest first (latency)"
+    },
+    {
+     "value": "recent",
+     "label": "Recently checked"
+    }
+   ],
+   "minCount": 1,
+   "maxCount": 100,
+   "defaultCount": 50,
+   "note": "Public API — rate limited (~3 requests/minute, 10/hour per IP)."
+  },
+  "vpslab": {
+   "id": "vpslab",
+   "label": "VPSLab",
+   "protocols": [
+    "http",
+    "socks5"
+   ],
+   "supportsCountry": false,
+   "supportsAnonymity": true,
+   "supportsHttpsOnly": true,
+   "anonymityProtocols": [
+    "http"
+   ],
+   "supportsMaxSpeed": false,
+   "supportsOrderBy": false,
+   "minCount": 1,
+   "maxCount": 500,
+   "defaultCount": 100,
+   "note": "Plain ip:port lists served from GitHub raw (5-minute cache). No country or speed metadata."
+  }
+ },
+ "geminiVoices": [
+  {
+   "voice_id": "Zephyr",
+   "name": "Zephyr",
+   "labels": {
+    "language": "en",
+    "gender": "Female"
+   }
+  },
+  {
+   "voice_id": "Puck",
+   "name": "Puck",
+   "labels": {
+    "language": "en",
+    "gender": "Male"
+   }
+  },
+  {
+   "voice_id": "Charon",
+   "name": "Charon",
+   "labels": {
+    "language": "en",
+    "gender": "Male"
+   }
+  },
+  {
+   "voice_id": "Kore",
+   "name": "Kore",
+   "labels": {
+    "language": "en",
+    "gender": "Female"
+   }
+  },
+  {
+   "voice_id": "Fenrir",
+   "name": "Fenrir",
+   "labels": {
+    "language": "en",
+    "gender": "Male"
+   }
+  },
+  {
+   "voice_id": "Leda",
+   "name": "Leda",
+   "labels": {
+    "language": "en",
+    "gender": "Female"
+   }
+  },
+  {
+   "voice_id": "Orus",
+   "name": "Orus",
+   "labels": {
+    "language": "en",
+    "gender": "Male"
+   }
+  },
+  {
+   "voice_id": "Aoede",
+   "name": "Aoede",
+   "labels": {
+    "language": "en",
+    "gender": "Female"
+   }
+  },
+  {
+   "voice_id": "Callirrhoe",
+   "name": "Callirrhoe",
+   "labels": {
+    "language": "en",
+    "gender": "Female"
+   }
+  },
+  {
+   "voice_id": "Autonoe",
+   "name": "Autonoe",
+   "labels": {
+    "language": "en",
+    "gender": "Female"
+   }
+  },
+  {
+   "voice_id": "Enceladus",
+   "name": "Enceladus",
+   "labels": {
+    "language": "en",
+    "gender": "Male"
+   }
+  },
+  {
+   "voice_id": "Iapetus",
+   "name": "Iapetus",
+   "labels": {
+    "language": "en",
+    "gender": "Male"
+   }
+  },
+  {
+   "voice_id": "Umbriel",
+   "name": "Umbriel",
+   "labels": {
+    "language": "en",
+    "gender": "Male"
+   }
+  },
+  {
+   "voice_id": "Algieba",
+   "name": "Algieba",
+   "labels": {
+    "language": "en",
+    "gender": "Male"
+   }
+  },
+  {
+   "voice_id": "Despina",
+   "name": "Despina",
+   "labels": {
+    "language": "en",
+    "gender": "Female"
+   }
+  },
+  {
+   "voice_id": "Erinome",
+   "name": "Erinome",
+   "labels": {
+    "language": "en",
+    "gender": "Female"
+   }
+  },
+  {
+   "voice_id": "Algenib",
+   "name": "Algenib",
+   "labels": {
+    "language": "en",
+    "gender": "Male"
+   }
+  },
+  {
+   "voice_id": "Rasalgethi",
+   "name": "Rasalgethi",
+   "labels": {
+    "language": "en",
+    "gender": "Male"
+   }
+  },
+  {
+   "voice_id": "Laomedeia",
+   "name": "Laomedeia",
+   "labels": {
+    "language": "en",
+    "gender": "Female"
+   }
+  },
+  {
+   "voice_id": "Achernar",
+   "name": "Achernar",
+   "labels": {
+    "language": "en",
+    "gender": "Female"
+   }
+  },
+  {
+   "voice_id": "Alnilam",
+   "name": "Alnilam",
+   "labels": {
+    "language": "en",
+    "gender": "Male"
+   }
+  },
+  {
+   "voice_id": "Schedar",
+   "name": "Schedar",
+   "labels": {
+    "language": "en",
+    "gender": "Male"
+   }
+  },
+  {
+   "voice_id": "Gacrux",
+   "name": "Gacrux",
+   "labels": {
+    "language": "en",
+    "gender": "Female"
+   }
+  },
+  {
+   "voice_id": "Pulcherrima",
+   "name": "Pulcherrima",
+   "labels": {
+    "language": "en",
+    "gender": "Female"
+   }
+  },
+  {
+   "voice_id": "Achird",
+   "name": "Achird",
+   "labels": {
+    "language": "en",
+    "gender": "Male"
+   }
+  },
+  {
+   "voice_id": "Zubenelgenubi",
+   "name": "Zubenelgenubi",
+   "labels": {
+    "language": "en",
+    "gender": "Male"
+   }
+  },
+  {
+   "voice_id": "Vindemiatrix",
+   "name": "Vindemiatrix",
+   "labels": {
+    "language": "en",
+    "gender": "Female"
+   }
+  },
+  {
+   "voice_id": "Sadachbia",
+   "name": "Sadachbia",
+   "labels": {
+    "language": "en",
+    "gender": "Male"
+   }
+  },
+  {
+   "voice_id": "Sadaltager",
+   "name": "Sadaltager",
+   "labels": {
+    "language": "en",
+    "gender": "Male"
+   }
+  },
+  {
+   "voice_id": "Sulafat",
+   "name": "Sulafat",
+   "labels": {
+    "language": "en",
+    "gender": "Female"
+   }
+  }
+ ],
+ "relays": {
+  "vercel": "\nfunction assertTrustedTarget(rawUrl) {\n  const parsed = new URL(rawUrl);\n  const host = parsed.hostname.toLowerCase();\n  if (![\"http:\", \"https:\"].includes(parsed.protocol) || parsed.username || parsed.password) {\n    throw new Error(\"Blocked URL: unsupported target\");\n  }\n  if ([\"localhost\", \"ip6-localhost\", \"ip6-loopback\"].includes(host) ||\n      host.endsWith(\".internal\") || host.endsWith(\".local\") || host.endsWith(\".localhost\")) {\n    throw new Error(\"Blocked URL: internal host\");\n  }\n  const ipv4 = host.split(\".\");\n  if (ipv4.length === 4 && ipv4.every((part) => /^\\d{1,3}$/.test(part) && Number(part) <= 255)) {\n    const ip = ipv4.reduce((value, part) => value * 256 + Number(part), 0) >>> 0;\n    const blocked = [[0, 8], [167772160, 8], [2130706432, 8], [2851995648, 16], [2852039168, 12], [2886729728, 12], [3232235520, 16], [1681915904, 10], [3758096384, 4], [4026531840, 4]];\n    if (blocked.some(([base, bits]) => (ip & ((0xffffffff << (32 - bits)) >>> 0)) === (base & ((0xffffffff << (32 - bits)) >>> 0)))) {\n      throw new Error(\"Blocked URL: private IP\");\n    }\n  }\n  const ipv6 = host.replace(/^\\[|\\]$/g, \"\").toLowerCase();\n  if (ipv6 === \"::\" || ipv6 === \"::1\" || ipv6.startsWith(\"::ffff:\") || ipv6.startsWith(\"fe80:\") || ipv6.startsWith(\"fc\") || ipv6.startsWith(\"fd\")) {\n    throw new Error(\"Blocked URL: private IP\");\n  }\n}\nexport const config = { runtime: \"edge\" };\n\nexport default async function handler(req) {\n  const target = req.headers.get(\"x-relay-target\");\n  const relayPath = req.headers.get(\"x-relay-path\") || \"/\";\n  if (!target) {\n    return new Response(JSON.stringify({ error: \"Missing x-relay-target header\" }), {\n      status: 400,\n      headers: { \"content-type\": \"application/json\" },\n    });\n  }\n\n  let targetUrl;\n  try {\n    const base = target.replace(/\\/+$/, \"\");\n    const path = relayPath.startsWith(\"/\") ? relayPath : \"/\" + relayPath;\n    targetUrl = base + path;\n    assertTrustedTarget(targetUrl);\n  } catch (error) {\n    return new Response(JSON.stringify({ error: error.message }), { status: 400, headers: { \"content-type\": \"application/json\" } });\n  }\n\n  const rawHeaders = {};\n  for (const [key, value] of req.headers.entries()) rawHeaders[key] = value;\n  delete rawHeaders[\"x-relay-target\"];\n  delete rawHeaders[\"x-relay-path\"];\n  delete rawHeaders[\"host\"];\n\n  const response = await fetch(targetUrl, {\n    method: req.method,\n    headers: rawHeaders,\n    body: req.method !== \"GET\" && req.method !== \"HEAD\" ? req.body : undefined,\n    duplex: \"half\",\n  });\n\n  return new Response(response.body, {\n    status: response.status,\n    headers: response.headers,\n  });\n}\n",
+  "cloudflare": "\nfunction assertTrustedTarget(rawUrl) {\n  const parsed = new URL(rawUrl);\n  const host = parsed.hostname.toLowerCase();\n  if (![\"http:\", \"https:\"].includes(parsed.protocol) || parsed.username || parsed.password) {\n    throw new Error(\"Blocked URL: unsupported target\");\n  }\n  if ([\"localhost\", \"ip6-localhost\", \"ip6-loopback\"].includes(host) ||\n      host.endsWith(\".internal\") || host.endsWith(\".local\") || host.endsWith(\".localhost\")) {\n    throw new Error(\"Blocked URL: internal host\");\n  }\n  const ipv4 = host.split(\".\");\n  if (ipv4.length === 4 && ipv4.every((part) => /^\\d{1,3}$/.test(part) && Number(part) <= 255)) {\n    const ip = ipv4.reduce((value, part) => value * 256 + Number(part), 0) >>> 0;\n    const blocked = [[0, 8], [167772160, 8], [2130706432, 8], [2851995648, 16], [2852039168, 12], [2886729728, 12], [3232235520, 16], [1681915904, 10], [3758096384, 4], [4026531840, 4]];\n    if (blocked.some(([base, bits]) => (ip & ((0xffffffff << (32 - bits)) >>> 0)) === (base & ((0xffffffff << (32 - bits)) >>> 0)))) {\n      throw new Error(\"Blocked URL: private IP\");\n    }\n  }\n  const ipv6 = host.replace(/^\\[|\\]$/g, \"\").toLowerCase();\n  if (ipv6 === \"::\" || ipv6 === \"::1\" || ipv6.startsWith(\"::ffff:\") || ipv6.startsWith(\"fe80:\") || ipv6.startsWith(\"fc\") || ipv6.startsWith(\"fd\")) {\n    throw new Error(\"Blocked URL: private IP\");\n  }\n}\nexport default {\n  async fetch(request, env, ctx) {\n    const target = request.headers.get(\"x-relay-target\");\n    const relayPath = request.headers.get(\"x-relay-path\") || \"/\";\n    \n    if (!target) {\n      return new Response(JSON.stringify({ error: \"Missing x-relay-target header\" }), {\n        status: 400,\n        headers: { \"content-type\": \"application/json\" },\n      });\n    }\n\n    let targetUrl;\n    try {\n      const base = target.replace(/\\/+$/, \"\");\n      const path = relayPath.startsWith(\"/\") ? relayPath : \"/\" + relayPath;\n      targetUrl = base + path;\n      assertTrustedTarget(targetUrl);\n    } catch (error) {\n      return new Response(JSON.stringify({ error: error.message }), { status: 400, headers: { \"content-type\": \"application/json\" } });\n    }\n    const newRequestInit = {\n      method: request.method,\n      headers: new Headers(request.headers),\n    };\n\n    if (request.method !== \"GET\" && request.method !== \"HEAD\") {\n      newRequestInit.body = request.body;\n      newRequestInit.duplex = \"half\";\n    }\n\n    newRequestInit.headers.delete(\"x-relay-target\");\n    newRequestInit.headers.delete(\"x-relay-path\");\n    newRequestInit.headers.delete(\"host\");\n\n    try {\n      const response = await fetch(targetUrl, newRequestInit);\n      return new Response(response.body, {\n        status: response.status,\n        headers: response.headers,\n      });\n    } catch (error) {\n      return new Response(JSON.stringify({ error: error.message }), {\n        status: 502,\n        headers: { \"content-type\": \"application/json\" },\n      });\n    }\n  },\n};\n",
+  "deno": "Deno.serve(async (request) => {\n  function assertTrustedTarget(rawUrl) {\n  const parsed = new URL(rawUrl);\n  const host = parsed.hostname.toLowerCase();\n  if (![\"http:\", \"https:\"].includes(parsed.protocol) || parsed.username || parsed.password) {\n    throw new Error(\"Blocked URL: unsupported target\");\n  }\n  if ([\"localhost\", \"ip6-localhost\", \"ip6-loopback\"].includes(host) ||\n      host.endsWith(\".internal\") || host.endsWith(\".local\") || host.endsWith(\".localhost\")) {\n    throw new Error(\"Blocked URL: internal host\");\n  }\n  const ipv4 = host.split(\".\");\n  if (ipv4.length === 4 && ipv4.every((part) => /^\\d{1,3}$/.test(part) && Number(part) <= 255)) {\n    const ip = ipv4.reduce((value, part) => value * 256 + Number(part), 0) >>> 0;\n    const blocked = [[0, 8], [167772160, 8], [2130706432, 8], [2851995648, 16], [2852039168, 12], [2886729728, 12], [3232235520, 16], [1681915904, 10], [3758096384, 4], [4026531840, 4]];\n    if (blocked.some(([base, bits]) => (ip & ((0xffffffff << (32 - bits)) >>> 0)) === (base & ((0xffffffff << (32 - bits)) >>> 0)))) {\n      throw new Error(\"Blocked URL: private IP\");\n    }\n  }\n  const ipv6 = host.replace(/^\\[|\\]$/g, \"\").toLowerCase();\n  if (ipv6 === \"::\" || ipv6 === \"::1\" || ipv6.startsWith(\"::ffff:\") || ipv6.startsWith(\"fe80:\") || ipv6.startsWith(\"fc\") || ipv6.startsWith(\"fd\")) {\n    throw new Error(\"Blocked URL: private IP\");\n  }\n}\n  const target = request.headers.get(\"x-relay-target\");\n  const relayPath = request.headers.get(\"x-relay-path\") || \"/\";\n\n  if (!target) {\n    return new Response(JSON.stringify({ error: \"Missing x-relay-target header\" }), {\n      status: 400,\n      headers: { \"content-type\": \"application/json\" },\n    });\n  }\n\n  let targetUrl;\n  try {\n    const base = target.replace(/\\/+$/, \"\");\n    const path = relayPath.startsWith(\"/\") ? relayPath : \"/\" + relayPath;\n    targetUrl = base + path;\n    assertTrustedTarget(targetUrl);\n  } catch (error) {\n    return new Response(JSON.stringify({ error: error.message }), { status: 400, headers: { \"content-type\": \"application/json\" } });\n  }\n  const newHeaders = new Headers(request.headers);\n  newHeaders.delete(\"x-relay-target\");\n  newHeaders.delete(\"x-relay-path\");\n  newHeaders.delete(\"host\");\n\n  const init = {\n    method: request.method,\n    headers: newHeaders,\n  };\n\n  if (request.method !== \"GET\" && request.method !== \"HEAD\") {\n    init.body = request.body;\n    init.duplex = \"half\";\n  }\n\n  try {\n    const response = await fetch(targetUrl, init);\n    return new Response(response.body, {\n      status: response.status,\n      headers: response.headers,\n    });\n  } catch (error) {\n    return new Response(JSON.stringify({ error: error.message }), {\n      status: 502,\n      headers: { \"content-type\": \"application/json\" },\n    });\n  }\n});",
+  "netlify": {
+   "zip": "UEsDBBQAAAgAAAAAAAAx49ZQywgAAMsIAAAIAAAAcmVsYXkuanNleHBvcnRzLmhhbmRsZXIgPSBhc3luYyAoZXZlbnQpID0+IHsKICBjb25zdCBoZWFkZXJzID0ge307CiAgZm9yIChjb25zdCBbaywgdl0gb2YgT2JqZWN0LmVudHJpZXMoZXZlbnQuaGVhZGVycyB8fCB7fSkpIHsKICAgIGhlYWRlcnNbay50b0xvd2VyQ2FzZSgpXSA9IHY7CiAgfQoKICBjb25zdCB0YXJnZXQgPSBoZWFkZXJzWyJ4LXJlbGF5LXRhcmdldCJdOwogIGNvbnN0IHJlbGF5UGF0aCA9IGhlYWRlcnNbIngtcmVsYXktcGF0aCJdIHx8ICIvIjsKCiAgaWYgKCF0YXJnZXQpIHsKICAgIHJldHVybiB7CiAgICAgIHN0YXR1c0NvZGU6IDQwMCwKICAgICAgaGVhZGVyczogeyAiY29udGVudC10eXBlIjogImFwcGxpY2F0aW9uL2pzb24iIH0sCiAgICAgIGJvZHk6IEpTT04uc3RyaW5naWZ5KHsgZXJyb3I6ICJNaXNzaW5nIHgtcmVsYXktdGFyZ2V0IGhlYWRlciIgfSksCiAgICB9OwogIH0KCiAgY29uc3QgdGFyZ2V0VXJsID0gdGFyZ2V0LnJlcGxhY2UoL1wvJC8sICIiKSArIHJlbGF5UGF0aDsKICBjb25zdCBmb3J3YXJkSGVhZGVycyA9IHsgLi4uZXZlbnQuaGVhZGVycyB9OwogIGZvciAoY29uc3QgayBvZiBPYmplY3Qua2V5cyhmb3J3YXJkSGVhZGVycykpIHsKICAgIGNvbnN0IGxvd2VyID0gay50b0xvd2VyQ2FzZSgpOwogICAgaWYgKGxvd2VyID09PSAieC1yZWxheS10YXJnZXQiIHx8IGxvd2VyID09PSAieC1yZWxheS1wYXRoIiB8fCBsb3dlciA9PT0gImhvc3QiKSB7CiAgICAgIGRlbGV0ZSBmb3J3YXJkSGVhZGVyc1trXTsKICAgIH0KICB9CgogIHRyeSB7CiAgICBjb25zdCB1cHN0cmVhbSA9IGF3YWl0IGZldGNoKHRhcmdldFVybCwgewogICAgICBtZXRob2Q6IGV2ZW50Lmh0dHBNZXRob2QsCiAgICAgIGhlYWRlcnM6IGZvcndhcmRIZWFkZXJzLAogICAgICBib2R5OiBldmVudC5odHRwTWV0aG9kICE9PSAiR0VUIiAmJiBldmVudC5odHRwTWV0aG9kICE9PSAiSEVBRCIgJiYgZXZlbnQuYm9keQogICAgICAgID8gZXZlbnQuaXNCYXNlNjRFbmNvZGVkCiAgICAgICAgICA/IEJ1ZmZlci5mcm9tKGV2ZW50LmJvZHksICJiYXNlNjQiKQogICAgICAgICAgOiBldmVudC5ib2R5CiAgICAgICAgOiB1bmRlZmluZWQsCiAgICB9KTsKICAgIC8vIExhbWJkYSByZXNwb25zZSBib2R5IG11c3QgYmUgYSBzdHJpbmc6IHJldHVybmluZyB0aGUgc3RyZWFtIG9iamVjdAogICAgLy8gZmFpbHMgd2l0aCBjYW5ub3QtdW5tYXJzaGFsLW9iamVjdC1pbnRvLUdvLXN0cnVjdC1maWVsZCAobGl2ZSA1MDIpLgogICAgLy8gU28gYnVmZmVyIGhlcmU6IHRleHQgZm9yIEFQSSBwYXlsb2FkcyAoSlNPTi9TU0UpLCBiYXNlNjQgZm9yIGJpbmFyeS4KICAgIC8vIFRyYWRlb2ZmIHZzIHRoZSBvdGhlciByZWxheXM6IFNTRSBhcnJpdmVzIGJ1ZmZlcmVkLCBzdGF5cyB2YWxpZCBTU0UuCiAgICBjb25zdCByZXNwb25zZUhlYWRlcnMgPSB7fTsKICAgIHVwc3RyZWFtLmhlYWRlcnMuZm9yRWFjaCgodmFsdWUsIGtleSkgPT4gewogICAgICByZXNwb25zZUhlYWRlcnNba2V5XSA9IHZhbHVlOwogICAgfSk7CiAgICBjb25zdCBjb250ZW50VHlwZSA9IHVwc3RyZWFtLmhlYWRlcnMuZ2V0KCJjb250ZW50LXR5cGUiKSB8fCAiIjsKICAgIGNvbnN0IGlzVGV4dCA9IG5ldyBSZWdFeHAoIl4odGV4dC98W147XSpqc29ufFteO10qZXZlbnQtc3RyZWFtfFteO10qamF2YXNjcmlwdHxbXjtdKnhtbHxbXjtdKnVybGVuY29kZWQpIiwgImkiKS50ZXN0KGNvbnRlbnRUeXBlKTsKICAgIGNvbnN0IHJhd0JvZHkgPSBhd2FpdCB1cHN0cmVhbS5hcnJheUJ1ZmZlcigpOwogICAgY29uc3QgcmVzcG9uc2VCb2R5ID0gaXNUZXh0CiAgICAgID8gQnVmZmVyLmZyb20ocmF3Qm9keSkudG9TdHJpbmcoInV0ZjgiKQogICAgICA6IEJ1ZmZlci5mcm9tKHJhd0JvZHkpLnRvU3RyaW5nKCJiYXNlNjQiKTsKICAgIHJldHVybiB7CiAgICAgIHN0YXR1c0NvZGU6IHVwc3RyZWFtLnN0YXR1cywKICAgICAgaGVhZGVyczogcmVzcG9uc2VIZWFkZXJzLAogICAgICBib2R5OiByZXNwb25zZUJvZHksCiAgICAgIGlzQmFzZTY0RW5jb2RlZDogIWlzVGV4dCwKICAgIH07CiAgfSBjYXRjaCAoZXJyb3IpIHsKICAgIHJldHVybiB7CiAgICAgIHN0YXR1c0NvZGU6IDUwMiwKICAgICAgaGVhZGVyczogeyAiY29udGVudC10eXBlIjogImFwcGxpY2F0aW9uL2pzb24iIH0sCiAgICAgIGJvZHk6IEpTT04uc3RyaW5naWZ5KHsgZXJyb3I6IGVycm9yLm1lc3NhZ2UgfHwgIlJlbGF5IGZldGNoIGZhaWxlZCIgfSksCiAgICB9OwogIH0KfTsKUEsBAgAAAAAACAAAAAAAADHj1lDLCAAAywgAAAgAAAAAAAAAAAAAAAAAAAAAAHJlbGF5LmpzUEsFBgAAAAABAAEANgAAAPEIAAAAAA==",
+   "sha256": "11c6680162007ef770db68036d2934d2c0c23c446a19e8ac230a7e977785d689",
+   "page": "<!doctype html>\n<html><head><meta charset=\"utf-8\"><title>9Router Relay</title></head>\n<body><p>9Router relay function lives at <code>/.netlify/functions/relay</code>.</p></body></html>\n",
+   "sha1": "732ed7f99760ff917893aaed829182dfc17b0334"
+  }
+ }
+}

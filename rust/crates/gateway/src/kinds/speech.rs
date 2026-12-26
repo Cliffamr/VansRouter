@@ -58,6 +58,8 @@ enum Voice {
     PlayHt,
     Coqui,
     Tortoise,
+    /// The program of this computer that reads aloud.
+    Local,
 }
 fn voice(provider: &str) -> Option<Voice> {
     Some(match (provider, config(provider).g("format").s()) {
@@ -67,6 +69,7 @@ fn voice(provider: &str) -> Option<Voice> {
         ("gemini", _) => Voice::Gemini,
         ("xiaomi-mimo", _) => Voice::Mimo,
         ("ollama-local", _) => Voice::Ollama,
+        ("local-device", _) => Voice::Local,
         (_, "minimax-tts") => Voice::MiniMax,
         (_, "fish-audio") => Voice::FishAudio,
         (_, "inworld") => Voice::Inworld,
@@ -77,8 +80,8 @@ fn voice(provider: &str) -> Option<Voice> {
         _ => return None,
     })
 }
-/// Edge, Google and the computer's own voices, and what this port does not
-/// know yet.
+/// Edge and Google, where Node asks as a browser does, and what this port does
+/// not know yet.
 pub fn is_in_node(provider: &str) -> bool {
     voice(provider).is_none() && config(provider).t()
 }
@@ -138,7 +141,7 @@ async fn speak(voice: Voice, app: &App, provider: &str, w: &Wish<'_>, account: &
         Voice::ElevenLabs => "ElevenLabs API key required".into(),
         Voice::OpenRouter => "No OpenRouter API key configured".into(),
         Voice::Gemini => "No Gemini API key configured".into(),
-        Voice::Coqui | Voice::Tortoise | Voice::Ollama => String::new(),
+        Voice::Coqui | Voice::Tortoise | Voice::Ollama | Voice::Local => String::new(),
         _ => format!("{provider} API key required"),
     };
     if key.is_empty() && !missing_key.is_empty() {
@@ -264,6 +267,7 @@ async fn speak(voice: Voice, app: &App, provider: &str, w: &Wish<'_>, account: &
             Ok((Sound::Base64(js::to_string(audio.g("data"))), or(audio.g("format").s(), "wav")))
         }
         Voice::Ollama => ollama(app, w, account).await,
+        Voice::Local => aloud(text, w.model).await,
         Voice::MiniMax => {
             let speaker = obj! { "voice_id": or(name, "English_expressive_narrator"), "speed": 1, "vol": 1, "pitch": 0 };
             let body = obj! {
@@ -336,6 +340,43 @@ async fn speak(voice: Voice, app: &App, provider: &str, w: &Wish<'_>, account: &
             sound_of(post(app, base, headers(&[JSON], &NULL), &body).await?, "wav").await
         }
     }
+}
+
+/// A directory that goes with the one who made it.
+struct Workplace(std::path::PathBuf);
+impl Workplace {
+    fn new() -> std::io::Result<Self> {
+        let dir = std::env::temp_dir().join(format!("tts-{}", js::random_base36(6)));
+        std::fs::create_dir(&dir).map(|()| Workplace(dir))
+    }
+}
+impl Drop for Workplace {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+/// `execFile(program, args)`
+async fn run(program: &str, args: &[&str]) -> Result<(), Failed> {
+    let done = tokio::process::Command::new(program).args(args).stdin(std::process::Stdio::null()).kill_on_drop(true).output().await;
+    let done = done.map_err(|e| Failed::new(if e.kind() == std::io::ErrorKind::NotFound { format!("spawn {program} ENOENT") } else { e.to_string() }))?;
+    if done.status.success() {
+        return Ok(());
+    }
+    Err(Failed::new(format!("Command failed: {program} {}\n{}", args.join(" "), String::from_utf8_lossy(&done.stderr))))
+}
+/// The programs `say` and `ffmpeg`, as on a Mac.
+async fn aloud(text: &str, voice: &str) -> Result<(Sound, String), Failed> {
+    let broken = |e: std::io::Error| Failed::new(e.to_string());
+    let dir = Workplace::new().map_err(broken)?;
+    let at = |name: &str| dir.0.join(name).to_string_lossy().into_owned();
+    let (raw, made) = (at("out.aiff"), at("out.mp3"));
+    // A text is no option of the program.
+    let text = if text.starts_with('-') { format!(" {text}") } else { text.to_owned() };
+    let args = ["-v", voice, "-o", &raw, &text];
+    run("say", if voice.is_empty() { &args[2..] } else { &args }).await?;
+    run("ffmpeg", &["-y", "-i", &raw, "-codec:a", "libmp3lame", "-qscale:a", "4", &made]).await?;
+    let sound = tokio::fs::read(&made).await.map_err(broken)?;
+    Ok((Sound::Bytes(sound), "mp3".into()))
 }
 
 /// Ollama on the user's own computer. When it does not have the model or the

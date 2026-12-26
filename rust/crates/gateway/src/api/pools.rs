@@ -2,7 +2,7 @@
 
 use super::{done, made, ok, refuse, trimmed, Answer, Ask};
 use std::collections::{HashMap, HashSet};
-use vr_core::js::{self, J, JMut, Value};
+use vr_core::js::{self, J, JMut, Value, NULL};
 use vr_core::obj;
 use vr_store::{connections, pools};
 
@@ -95,4 +95,28 @@ pub fn delete(ask: &Ask) -> Answer {
     }
     pools::delete(&ask.app.db, &ask.id)?;
     done()
+}
+
+// ── which provider does not take which proxy ────────────────────────────────
+
+pub fn unfit(ask: &Ask) -> Answer {
+    ok(&obj! { "pools": ask.app.proxies.unfit(&ask.app.db)? })
+}
+/// Node remembers them for a while, too.
+fn forgotten(ask: &Ask, answer: &Value) -> Answer {
+    ask.tell(obj! { "pools": true });
+    ok(answer)
+}
+pub fn forgive_all(ask: &Ask) -> Answer {
+    let provider = ask.sent.as_ref().map(|b| trimmed(b, "provider")).ok().filter(|p| !p.is_empty());
+    ask.app.proxies.forgive_all(&ask.app.db, provider)?;
+    forgotten(ask, &obj! { "ok": true, "provider": provider.map_or(NULL.clone(), Value::from) })
+}
+pub fn forgive(ask: &Ask) -> Answer {
+    let scope = ask.sent.as_ref().map_or("", |b| trimmed(b, "scope"));
+    if scope.is_empty() {
+        return refuse(400, "pool id and scope are required");
+    }
+    ask.app.proxies.forgive(&ask.app.db, &ask.id, scope)?;
+    forgotten(ask, &obj! { "ok": true, "poolId": ask.id.as_str(), "scope": scope })
 }

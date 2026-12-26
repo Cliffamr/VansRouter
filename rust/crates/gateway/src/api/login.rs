@@ -107,7 +107,7 @@ pub fn cookie(ask: &Ask, name: &str, value: &str, seconds: i64) -> (String, Stri
 pub fn no_cookie(name: &str) -> (String, String) {
     ("set-cookie".into(), format!("{name}=; Path=/; Expires={}", date(0)))
 }
-fn date(seconds: i64) -> String {
+pub fn date(seconds: i64) -> String {
     chrono::DateTime::from_timestamp(seconds, 0).unwrap_or_default().format("%a, %d %b %Y %H:%M:%S GMT").to_string()
 }
 /// The cookie of somebody who signed in; `more`: what is known about them.

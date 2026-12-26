@@ -2,10 +2,14 @@
 // (nodes, accounts, combos, keys), which are removed again afterwards.
 import fs from "node:fs";
 import { checks } from "./checks.mjs";
+import { small, PLACES as ELSEWHERE } from "./small.mjs";
+import { plans, PLACES as PLANS } from "./plans.mjs";
+import { voices, PLACES as VOICES } from "./voices.mjs";
+import { translator } from "./translator.mjs";
 import { MODELS as DEVIN } from "./devin.mjs";
 import { programs } from "./opencode.mjs";
 import { FRAMED, PRIVATE, serviceAccount, userAccount } from "./cloud.mjs";
-import { CLI, dashboard } from "./dashboard.mjs";
+import { CLI, dashboard, session } from "./dashboard.mjs";
 import { PIXEL } from "./media.mjs";
 import { SCRIPTS } from "./mock.mjs";
 import { link, PLACES } from "./linking.mjs";
@@ -887,5 +891,9 @@ dashboard({ add, account, builtin, compatible, combo, key, get, post, later, FAR
 signIn({ add, account, combo, key, get, post, FAR, CLI });
 link({ add, account, get, post, later, FAR });
 checks({ add, account, compatible, key, get, post, later, FAR, models, aliases, PSD, PROVIDERS, REGISTRY, serviceAccount });
+small({ add, account, combo, get, post, FAR, REGISTRY, session, CLI });
+plans({ add, account, get, post, later, FAR });
+voices({ add, account, get, post, session, FAR });
+translator({ add, account, builtin, compatible, combo, post, later, FAR, BODIES, PROVIDERS, models, aliases, WEATHER });
 
-export const HOSTS = [...["us-east-1", "eu-west-1"].flatMap((r) => [`bedrock-runtime.${r}.amazonaws.com`, `bedrock.${r}.amazonaws.com`]), "oauth2.googleapis.com", "auth.x.ai", "api.fal.ai", "aiplatform.googleapis.com", "models.contoh.id", PORTAL, SERVICE, ...PLACES, ...AMAZON, ...new Set([...JSON.stringify([PROVIDERS, MEDIA, REGISTRY]).matchAll(/https:\/\/([a-zA-Z0-9.-]+[a-zA-Z0-9])/g)].map((m) => m[1]))];
+export const HOSTS = [...["us-east-1", "eu-west-1"].flatMap((r) => [`bedrock-runtime.${r}.amazonaws.com`, `bedrock.${r}.amazonaws.com`]), "oauth2.googleapis.com", "auth.x.ai", "api.fal.ai", "aiplatform.googleapis.com", "models.contoh.id", ...ELSEWHERE, ...PLANS, ...VOICES, PORTAL, SERVICE, ...PLACES, ...AMAZON, ...new Set([...JSON.stringify([PROVIDERS, MEDIA, REGISTRY]).matchAll(/https:\/\/([a-zA-Z0-9.-]+[a-zA-Z0-9])/g)].map((m) => m[1]))];

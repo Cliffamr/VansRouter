@@ -4,11 +4,12 @@
 //! that makes something here outdated, it is forgotten.
 
 use crate::live::Live;
+use crate::reply::Reply;
 use crate::{api, log};
 use crate::state::{blocking, App};
 use axum::body::{Body, BodyDataStream};
 use axum::extract::Request;
-use axum::http::{header, HeaderName, HeaderValue};
+use axum::http::{header, HeaderName, HeaderValue, Method};
 use axum::response::Response;
 use futures_util::{stream, StreamExt};
 use std::sync::Arc;
@@ -20,7 +21,17 @@ use vr_core::obj;
 const PING: Duration = Duration::from_secs(25);
 
 pub async fn answer(app: Arc<App>, request: Request) -> Response {
-    let mut request = match api::answer(&app, request).await {
+    // What changes something is finished even when the client leaves.
+    let asked = if request.method() == Method::GET {
+        api::answer(&app, request).await
+    } else {
+        let app = app.clone();
+        match tokio::spawn(async move { api::answer(&app, request).await }).await {
+            Ok(asked) => asked,
+            Err(_) => return Reply::plain(500, &obj! { "error": "Internal server error" }).into_response(Default::default()),
+        }
+    };
+    let mut request = match asked {
         Ok(answer) => return answer,
         Err(request) => request,
     };
@@ -93,7 +104,7 @@ async fn edit(answer: Response, change: impl FnOnce(&mut Value)) -> Response {
     }
     let (mut parts, body) = answer.into_parts();
     let Ok(body) = axum::body::to_bytes(body, usize::MAX).await else {
-        return crate::reply::Reply::error(502, "The VansRouter server did not answer", &vec![]).into_response(Default::default());
+        return Reply::error(502, "The VansRouter server did not answer", &vec![]).into_response(Default::default());
     };
     let body = match js::parse_bytes(&body) {
         Ok(mut v) => {
@@ -149,16 +160,12 @@ impl Usage {
     /// The next event for the browser.
     async fn next(&mut self) -> Option<String> {
         loop {
-            while let Some((event, rest)) = self.unread.split_once("\n\n") {
+            if let Some((event, rest)) = self.unread.split_once("\n\n") {
                 let (event, rest) = (event.to_owned(), rest.to_owned());
                 self.unread = rest;
-                match event.strip_prefix("data: ") {
-                    Some(data) => {
-                        self.theirs = js::parse_ok(data).unwrap_or_default();
-                        return Some(self.view());
-                    }
-                    None => return Some(event + "\n\n"),
-                }
+                let Some(data) = event.strip_prefix("data: ") else { return Some(event + "\n\n") };
+                self.theirs = js::parse_ok(data).unwrap_or_default();
+                return Some(self.view());
             }
             tokio::select! {
                 chunk = self.node.next() => self.unread.push_str(&String::from_utf8_lossy(&chunk?.ok()?)),

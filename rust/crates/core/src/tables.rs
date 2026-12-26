@@ -27,6 +27,8 @@ table!(THINKING, "thinking.json");
 table!(ERRORS, "errors.json");
 table!(SIGNATURES, "signatures.json");
 table!(NODE_ONLY, "nodeOnly.json");
+table!(DASHBOARD, "dashboard.json");
+table!(NAMES, "names.json");
 
 fn re_of(v: &Value) -> JsRegex {
     let r = v.g("$re");

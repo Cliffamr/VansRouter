@@ -15,8 +15,13 @@ mod offers;
 mod oidc;
 mod pools;
 mod prices;
+mod quotas;
 mod probe;
+mod relays;
 mod settings;
+mod small;
+mod translator;
+pub mod voices;
 mod usage;
 
 use crate::{auth, guard};
@@ -86,6 +91,8 @@ impl Ask<'_> {
 fn may_come_in(app: &App, method: &str, path: &str, headers: &HeaderMap) -> bool {
     match path {
         "/api/settings/require-login" | "/api/auth/login" | "/api/auth/logout" | "/api/auth/status" => true,
+        "/api/health" | "/api/ready" | "/api/init" | "/api/locale" | "/api/version" => true,
+        "/api/shutdown" => guard::is_own_tool(app, headers) || guard::session(app, headers).is_some(),
         p if p.starts_with("/api/auth/oidc/") => true,
         "/api/auth/reset-password" => guard::is_own_tool(app, headers) || (guard::is_local(headers) && guard::may_use_dashboard(app, headers)),
         "/api/settings/database" => guard::is_own_tool(app, headers) || guard::session(app, headers).is_some(),
@@ -98,6 +105,17 @@ fn may_come_in(app: &App, method: &str, path: &str, headers: &HeaderMap) -> bool
 fn route(method: &str, path: &str) -> Option<(Handler, String)> {
     let parts: Vec<&str> = path.strip_prefix("/api/")?.split('/').collect();
     let (handler, id): (Handler, &str) = match (method, parts.as_slice()) {
+        ("GET", ["health"]) => (small::health, ""),
+        ("OPTIONS", ["health"]) => (small::before_health, ""),
+        ("GET", ["tags"]) => (small::tags, ""),
+        ("OPTIONS", ["tags"]) => (small::before_tags, ""),
+        ("GET", ["ready"]) => (small::ready, ""),
+        ("GET", ["init"]) => (small::init, ""),
+        ("POST", ["shutdown"]) => (small::shutdown, ""),
+        ("POST", ["locale"]) => (small::locale, ""),
+        ("GET", ["translator", "load"]) => (small::load, ""),
+        ("POST", ["translator", "save"]) => (small::save, ""),
+
         ("GET", ["settings"]) => (settings::show, ""),
         ("GET", ["settings", "require-login"]) => (settings::require_login, ""),
         ("PATCH", ["settings"]) => (settings::change, ""),
@@ -118,6 +136,8 @@ fn route(method: &str, path: &str) -> Option<(Handler, String)> {
 
         ("GET", ["combos"]) => (lists::combos, ""),
         ("POST", ["combos"]) => (lists::create_combo, ""),
+        ("GET", ["combos", "presets"]) => (small::show_presets, ""),
+        ("POST", ["combos", "presets"]) => (small::add_presets, ""),
         ("GET", ["combos", id]) => (lists::combo, id),
         ("PUT", ["combos", id]) => (lists::change_combo, id),
         ("DELETE", ["combos", id]) => (lists::delete_combo, id),
@@ -148,6 +168,9 @@ fn route(method: &str, path: &str) -> Option<(Handler, String)> {
 
         ("GET", ["proxy-pools"]) => (pools::list, ""),
         ("POST", ["proxy-pools"]) => (pools::create, ""),
+        ("GET", ["proxy-pools", "fitness"]) => (pools::unfit, ""),
+        ("POST", ["proxy-pools", "fitness", "clear-all"]) => (pools::forgive_all, ""),
+        ("POST", ["proxy-pools", id, "fitness", "clear"]) => (pools::forgive, id),
         ("GET", ["proxy-pools", id]) => (pools::show, id),
         ("PUT", ["proxy-pools", id]) => (pools::update, id),
         ("DELETE", ["proxy-pools", id]) => (pools::delete, id),
@@ -161,6 +184,8 @@ fn route(method: &str, path: &str) -> Option<(Handler, String)> {
         ("POST", ["providers"]) => (accounts::create, ""),
         ("GET", ["providers", "client"]) => (accounts::with_quota, ""),
         ("POST", ["providers", "bulk"]) => (accounts::create_all, ""),
+        ("GET", ["providers", id, "overrides"]) => (small::overrides, id),
+        ("PUT", ["providers", id, "overrides"]) => (small::set_overrides, id),
         ("GET", ["providers", id]) => (accounts::show, id),
         ("PUT", ["providers", id]) => (accounts::update, id),
         ("DELETE", ["providers", id]) => (accounts::delete, id),
@@ -169,7 +194,6 @@ fn route(method: &str, path: &str) -> Option<(Handler, String)> {
     let id = String::from_utf8(js::percent_decode(id)).ok()?;
     // Other calls that stand where a record would.
     let taken: &[&str] = match parts[0] {
-        "combos" => &["presets"],
         "provider-nodes" => &["validate"],
         "providers" => &["bulk", "circuit-breakers", "client", "kilo", "suggested-models", "test-batch", "validate"],
         "proxy-pools" => &["cloudflare-deploy", "deno-deploy", "fitness", "import-public", "netlify-deploy", "vercel-deploy"],
@@ -191,26 +215,58 @@ fn later(method: &str, path: &str) -> Option<(Later, String)> {
         ("GET", "auth/oidc/start") => |a| Box::pin(oidc::start(a)),
         ("GET", "auth/oidc/callback") => |a| Box::pin(oidc::callback(a)),
         ("POST", "auth/oidc/test") => |a| Box::pin(oidc::test(a)),
+        ("GET", "version") => |a| Box::pin(small::version(a)),
         ("POST", "settings/proxy-test") => |a| Box::pin(probe::proxy(a)),
+        ("POST", "proxy-pools/import-public") => |a| Box::pin(relays::import(a)),
+        ("POST", "proxy-pools/vercel-deploy") => |a| Box::pin(relays::vercel(a)),
+        ("POST", "proxy-pools/cloudflare-deploy") => |a| Box::pin(relays::cloudflare(a)),
+        ("POST", "proxy-pools/deno-deploy") => |a| Box::pin(relays::deno(a)),
+        ("POST", "proxy-pools/netlify-deploy") => |a| Box::pin(relays::netlify(a)),
         ("POST", "providers/validate") => |a| Box::pin(checks::key(a)),
         ("POST", "providers/test-batch") => |a| Box::pin(checks::many(a)),
         ("POST", "provider-nodes/validate") => |a| Box::pin(checks::node(a)),
+        ("POST", "translator/translate") => |a| Box::pin(translator::translate(a)),
+        ("POST", "translator/send") => |a| Box::pin(translator::send(a)),
+        ("GET", "media-providers/tts/voices") => |a| Box::pin(voices::list(a)),
         ("POST", "models/test") => |a| Box::pin(offers::try_model(a)),
         ("GET", "providers/suggested-models") => |a| Box::pin(offers::suggested(a)),
         ("GET", "providers/kilo/free-models") => |a| Box::pin(offers::kilo(a)),
         _ => {
             // One record, and what to do with it.
             let (id, handler): (&str, Later) = match (method, path.split('/').collect::<Vec<_>>().as_slice()) {
+                ("GET", ["media-providers", "tts", id, "voices"]) => (id, |a| Box::pin(voices::of_provider(a))),
+                ("GET", ["usage", id]) => (id, |a| Box::pin(quotas::of_account(a))),
+                ("GET", ["usage", id, "codex-reset-credits"]) => (id, |a| Box::pin(quotas::resets(a))),
+                ("POST", ["usage", id, "codex-reset-credits"]) => (id, |a| Box::pin(quotas::reset(a))),
+                ("POST", ["usage", id, "claude-reset"]) => (id, |a| Box::pin(quotas::claude_reset(a))),
+                ("POST", ["proxy-pools", id, "test"]) => (id, |a| Box::pin(relays::test(a))),
                 ("POST", ["providers", id, "test"]) => (id, |a| Box::pin(checks::one(a))),
                 ("GET", ["providers", id, "models"]) => (id, |a| Box::pin(offers::of_account(a))),
                 ("POST", ["providers", id, "test-models"]) => (id, |a| Box::pin(offers::try_all(a))),
                 _ => return None,
             };
+            // Others stand where an account would.
+            const TAKEN: [&str; 8] = ["chart", "history", "logs", "providers", "request-details", "request-logs", "stats", "stream"];
+            if path.starts_with("usage/") && TAKEN.contains(&id) {
+                return None;
+            }
             let id = String::from_utf8(js::percent_decode(id)).ok().filter(|id| !id.is_empty())?;
             return Some((handler, id));
         }
     };
     Some((handler, String::new()))
+}
+/// Whether a call takes a body that is missing or broken, too.
+fn takes_anything(path: &str) -> bool {
+    let ends = |all: &[&str]| all.iter().any(|end| path.ends_with(end));
+    match path.strip_prefix("/api/").and_then(|p| p.split('/').next()) {
+        Some("auth" | "oauth" | "locale" | "shutdown") => true,
+        Some("providers") => ends(&["/test", "/test-models", "/overrides"]),
+        Some("proxy-pools") => ends(&["/test", "/import-public", "/clear", "/clear-all"]),
+        Some("usage") => ends(&["-reset", "/codex-reset-credits"]),
+        Some("combos") => path == "/api/combos/presets",
+        _ => false,
+    }
 }
 enum Work {
     Now(Handler),
@@ -236,11 +292,11 @@ pub async fn answer(app: &Arc<App>, request: Request) -> Result<Response, Reques
     let query = request.uri().query().unwrap_or_default();
     let query = url::form_urlencoded::parse(query.as_bytes()).map(|(k, v)| (k.into_owned(), v.into_owned())).collect();
     let mut ask = Ask { app, id, query, headers: request.headers().clone(), body: Value::Null, sent: Ok(Value::Null), open: vec![], news: Mutex::default() };
-    let reads = request.method() == Method::GET;
+    let reads = matches!(*request.method(), Method::GET | Method::OPTIONS);
     if reads && path == "/api/models" {
         ask.open = app.models.open(&app.http).await;
     }
-    let takes_anything = ["/api/auth/", "/api/oauth/"].iter().any(|p| path.starts_with(p)) || ["/test", "/test-models"].iter().any(|p| path.starts_with("/api/providers/") && path.ends_with(p));
+    let takes_anything = takes_anything(path);
     let (request, reply) = if reads || request.method() == Method::DELETE {
         let reply = work.run(&ask).await;
         (request, reply)

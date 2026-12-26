@@ -4,7 +4,7 @@ use crate::node::Node;
 use crate::reply::{Body as Content, Chunks, Reply};
 use crate::state::{blocking, App, Client};
 use crate::kinds::{self, forms, Kind};
-use crate::{chat, dashboard, gemini, guard, info, log, models, ollama};
+use crate::{api, chat, dashboard, gemini, guard, info, log, models, ollama};
 use axum::body::{Body, Bytes};
 use axum::extract::{ConnectInfo, Request, State};
 use axum::http::{header, request::Parts, Method};
@@ -94,6 +94,7 @@ enum Task {
     CountTokens,
     Models(Option<String>),
     ModelInfo,
+    Voices,
     GeminiModels,
     Video(String),
     Preflight(Reply),
@@ -124,6 +125,7 @@ impl Task {
             },
             Method::GET if at == "models" => Some(Task::Models(None)),
             Method::GET if at == "models/info" => Some(Task::ModelInfo),
+            Method::GET if at == "audio/voices" => Some(Task::Voices),
             Method::GET => {
                 let (parent, last) = at.split_once('/').filter(|(_, last)| !last.is_empty() && !last.contains('/'))?;
                 let last = String::from_utf8(js::percent_decode(last)).ok()?;
@@ -157,6 +159,14 @@ pub async fn answer(State(server): State<Arc<Server>>, ConnectInfo(peer): Connec
         Task::ModelInfo => {
             let client = client_of(&request.into_parts().0, 0);
             info::model(&client.query("id"), &client.query("kind")).now()
+        }
+        Task::Voices => {
+            let query = request.uri().query().unwrap_or_default().to_owned();
+            let of = |name: &str| url::form_urlencoded::parse(query.as_bytes()).find(|(k, _)| k == name).map_or(String::new(), |(_, v)| v.into_owned());
+            match api::voices::public(&app, &of("provider"), &of("lang")).await {
+                Some(reply) => reply.now(),
+                None => app.node.forward(request).await,
+            }
         }
         Task::GeminiModels => gemini::list().now(),
         Task::Video(id) => {

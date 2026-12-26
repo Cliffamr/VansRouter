@@ -101,6 +101,49 @@ impl Proxies {
         !entries.iter().any(|(key, _)| hit(key))
     }
 
+    /// `clearPoolUnfit(poolId, scope)`
+    pub fn forgive(&self, db: &Db, id: &str, scope: &str) -> Result<()> {
+        pools::delete_fitness(db, id, scope)?;
+        if let Some(entries) = self.lock().unfit.get_mut(id) {
+            entries.retain(|(key, _)| key != scope);
+        }
+        Ok(())
+    }
+    /// `clearAllPoolUnfit(provider)`
+    pub fn forgive_all(&self, db: &Db, provider: Option<&str>) -> Result<()> {
+        pools::clear_fitness(db, provider)?;
+        let mut s = self.lock();
+        match provider.map(|p| format!("{p}::")) {
+            None => s.unfit.clear(),
+            Some(own) => s.unfit.values_mut().for_each(|all| all.retain(|(key, _)| !key.starts_with(&own))),
+        }
+        s.loaded.clear();
+        Ok(())
+    }
+    /// `poolFitnessSnapshot()`: pool → scope → until when and why.
+    pub fn unfit(&self, db: &Db) -> Result<Value> {
+        let (all, now) = (pools::list_fitness(db, None)?, js::now_ms());
+        let until = |e: &Value| e.g("until").num().unwrap_or(0.0);
+        let (active, expired): (Vec<_>, Vec<_>) = all.iter().partition(|e| until(e) > now as f64);
+        let (mut out, mut unfit) = (js::empty(), HashMap::<String, Vec<_>>::new());
+        for e in active {
+            let (id, scope) = (e.g("poolId").s(), e.g("scope").s());
+            let mut own = js::or(out.g(id), &js::empty()).clone();
+            own.set(scope, obj! { "until": e.g("until").clone(), "reason": e.g("reason").clone() });
+            out.set(id, own);
+            unfit.entry(id.to_owned()).or_default().push((scope.to_owned(), until(e)));
+        }
+        {
+            let mut s = self.lock();
+            s.loaded = unfit.keys().map(|id| (id.clone(), now)).collect();
+            s.unfit = unfit;
+        }
+        if !expired.is_empty() {
+            pools::delete_expired_fitness(db, now)?;
+        }
+        Ok(out)
+    }
+
     /// `pickProxyPoolId(poolIds, strategy, providerId, targets, { scope, excludeIds })`
     pub fn pick(&self, pool_ids: &[String], strategy: &str, owner: &str, targets: &Value, scope: Option<&str>, exclude: &[String]) -> Option<String> {
         let targets: HashSet<String> = targets.arr().iter().map(text).filter(|t| !t.is_empty()).collect();

@@ -21,7 +21,7 @@ use vr_translate::concerns::strip_unsupported_params;
 const OPENAI_BASE: &str = "https://api.openai.com/v1";
 const ANTHROPIC_BASE: &str = "https://api.anthropic.com/v1";
 const ANTHROPIC_VERSION: &str = "2023-06-01";
-const VERSION: &str = env!("CARGO_PKG_VERSION");
+pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 
 /// Providers whose requests the Node side still makes: they have their own
 /// protocol or sign-in there, or present themselves as another program.

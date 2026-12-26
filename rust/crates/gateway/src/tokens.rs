@@ -58,6 +58,9 @@ impl Renewals {
         *slot = Some((answer.clone(), js::now_ms() + FRESH_MS));
         answer
     }
+    fn forget(&self, who: &str, token: &str) {
+        self.answers.lock().unwrap_or_else(PoisonError::into_inner).remove(&format!("{who}:{token}"));
+    }
 }
 
 /// Whether this program can keep the account signed in. Google's own apps need a
@@ -468,6 +471,38 @@ pub async fn replace(app: &App, provider: &str, account: &Value) -> Value {
         log::error(TAG, format!("All {TRIES} retry attempts failed"));
         Value::Null
     }).await
+}
+/// `executor.refreshCredentials(credentials)`, once. What failed is tried again
+/// by the next one who asks.
+pub async fn renew_once(app: &App, provider: &str, account: &Value) -> Value {
+    if !is_worth_it(provider, account) {
+        return Value::Null;
+    }
+    let old = account.g("refreshToken").s();
+    let ask = async {
+        match replace_once(app, provider, old, account).await {
+            Ok(new) => new.unwrap_or_default(),
+            Err(e) => {
+                log::err(&format!("TOKEN {provider} refresh error: {}", e.message));
+                Value::Null
+            }
+        }
+    };
+    if provider == "codex" {
+        let mut new = ask.await;
+        if new.g("accessToken").t() {
+            new.set("lastRefreshAt", js::iso_now());
+        }
+        return new;
+    }
+    let who = format!("{provider} after refusal");
+    let new = app.renewals.once(&who, old, ask).await;
+    if new.is_null() {
+        app.renewals.forget(&who, old);
+    } else {
+        log::out(&format!("TOKEN {provider} refreshed"));
+    }
+    new
 }
 async fn replace_once(app: &App, provider: &str, old: &str, account: &Value) -> Result<Option<Value>, Failed> {
     if provider == "codex" {

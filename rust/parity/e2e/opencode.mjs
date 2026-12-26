@@ -2,7 +2,7 @@
 // who it is. This takes away what follows from that, and nothing else.
 
 const DECOY = "This tool is currently unavailable and must not be used.";
-const isDecoy = (t) => (t?.function || t)?.description === DECOY;
+export const isDecoy = (t) => (t?.function || t)?.description === DECOY;
 /** Without the tools Node makes up, and the choice it adds with them. */
 function bare(value, own) {
   if (Array.isArray(value)) return value.map((v, i) => bare(v, own?.[i]));

@@ -51,6 +51,17 @@ const pm = await load("open-sse/config/providerModels.js");
 const caveman = await load("open-sse/rtk/cavemanPrompts.js");
 const ponytail = await load("open-sse/rtk/ponytailPrompts.js");
 const signatures = await load("open-sse/config/defaultThinkingSignature.js");
+const presets = await load("src/lib/comboPresets.js");
+const netlify = await load("src/lib/network/netlifyRelay.js");
+const { RELAY_TARGET_GUARD_SOURCE } = await load("src/shared/utils/ssrfGuard.js");
+/** The template a route keeps the program for a relay in. The route itself needs Next. */
+function relay(name) {
+  const source = fs.readFileSync(path.join(ROOT, `src/app/api/proxy-pools/${name}-deploy/route.js`), "utf8").replaceAll("\r\n", "\n");
+  const template = /^const \w+_CODE = (`(?:[^`\\]|\\.)*`);$/ms.exec(source)[1];
+  return new Function("RELAY_TARGET_GUARD_SOURCE", `return ${template}`)(RELAY_TARGET_GUARD_SOURCE.replaceAll("\r\n", "\n"));
+}
+const zipped = netlify.buildRelayFunctionZip();
+const page = netlify.buildIndexFile();
 
 const files = {
   // One entry per provider without the parts that have their own file.
@@ -100,9 +111,56 @@ const files = {
     transientCooldownMs: errors.TRANSIENT_COOLDOWN_MS,
     maxRateLimitCooldownMs: errors.MAX_RATE_LIMIT_COOLDOWN_MS,
   },
+  dashboard: {
+    presets: Object.fromEntries([...presets.PRESET_SOURCES].map((source) => [source, presets.buildPresetItems(source).map(({ name, models }) => ({ name, models }))])),
+    locales: (await load("src/i18n/config.js")).LOCALES,
+    ollamaModels: (await load("open-sse/config/ollamaModels.js")).ollamaModels,
+    proxySources: (await load("src/shared/constants/publicProxySources.js")).PUBLIC_PROXY_SOURCES,
+    geminiVoices: (await (await load("open-sse/handlers/ttsProviders/gemini.js")).fetchGeminiVoices()),
+    // The small programs people put on servers elsewhere to send requests through.
+    relays: {
+      vercel: relay("vercel"),
+      cloudflare: relay("cloudflare"),
+      deno: relay("deno"),
+      netlify: { zip: Buffer.from(zipped.zip).toString("base64"), sha256: zipped.sha256, page: Buffer.from(page.content).toString(), sha1: page.sha1 },
+    },
+  },
 };
 
+/** What `Intl.DisplayNames` calls languages, scripts and regions in English. */
+function names() {
+  const letters = [..."abcdefghijklmnopqrstuvwxyz"];
+  const pairs = letters.flatMap((a) => letters.map((b) => a + b));
+  const languageNames = new Intl.DisplayNames(["en"], { type: "language" });
+  const regionNames = new Intl.DisplayNames(["en"], { type: "region" });
+  const pick = (codes, of, same = (c) => c) => Object.fromEntries(codes.map((c) => [c, of(c)]).filter(([c, name]) => name !== same(c)));
+  const regions = pick([...pairs.map((c) => c.toUpperCase()), ...Array.from({ length: 1000 }, (_, i) => String(i).padStart(3, "0"))], (c) => regionNames.of(c));
+  const languages = pick([...pairs, ...pairs.flatMap((p) => letters.map((c) => p + c))], (c) => languageNames.of(c));
+  const inside = (name) => name.replaceAll("(", "[").replaceAll(")", "]");
+  const scripts = {};
+  for (const [a, b] of pairs.flatMap((p) => pairs.map((q) => [p, q]))) {
+    const code = a[0].toUpperCase() + a.slice(1) + b;
+    const name = languageNames.of(`sr-${code}`).slice("Serbian (".length, -1);
+    if (name !== code) scripts[code] = name;
+  }
+  // Names of their own, such as "Brazilian Portuguese".
+  const own = {};
+  for (const [language, name] of Object.entries(languages)) {
+    if (new Intl.Locale(language).toString() !== language) continue;
+    for (const [code, part] of [...Object.entries(regions), ...Object.entries(scripts)]) {
+      const known = languageNames.of(`${language}-${code}`);
+      if (new Intl.Locale(`${language}-${code}`).toString() === `${language}-${code}` && known !== `${inside(name)} (${inside(part)})`) own[`${language}-${code}`] = known;
+    }
+  }
+  // "UK" is another way to write "GB".
+  const aliases = Object.fromEntries(Object.keys(regions).map((c) => [c, new Intl.Locale(`en-${c}`).region]).filter(([c, r]) => r !== c));
+  return { icu: process.versions.icu, languages, scripts, regions, own, aliases };
+}
+
 const check = process.argv.includes("--check");
+// They change with the version of Node only.
+const named = path.join(OUT, "names.json");
+if (!fs.existsSync(named) || JSON.parse(fs.readFileSync(named, "utf8")).icu === process.versions.icu) files.names = names();
 fs.mkdirSync(OUT, { recursive: true });
 let stale = 0;
 for (const [name, data] of Object.entries(files)) {
