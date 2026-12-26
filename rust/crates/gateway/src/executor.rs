@@ -26,7 +26,7 @@ const VERSION: &str = env!("CARGO_PKG_VERSION");
 /// Providers whose requests the Node side still makes: they have their own
 /// protocol or sign-in there, or present themselves as another program.
 const IN_NODE: &[&str] = &[
-    "github", "kiro", "cursor", "cu", "qoder", "gemini-cli", "grok-cli", "gcli", "gb", "iflow", "qwen",
+    "github", "kiro", "cursor", "cu", "qoder", "qoder-cn", "gemini-cli", "grok-cli", "gcli", "gb", "iflow", "qwen",
     "minimax-code", "minimax-code-global", "grok-web", "perplexity-web", "muse-spark-web", "commandcode",
     "mmf", "zc",
 ];
@@ -38,13 +38,14 @@ static LEFT_TO_NODE: LazyLock<Vec<String>> = LazyLock::new(|| {
 });
 /// Whether this program can talk to the provider itself.
 pub fn is_native(provider: &str) -> bool {
-    if LEFT_TO_NODE.iter().any(|name| name == provider) {
-        return false;
-    }
     if is_openai_compatible(provider) || is_anthropic_compatible(provider) {
-        return true;
+        return !LEFT_TO_NODE.iter().any(|name| name == provider);
     }
-    tables::provider(provider).t() && !IN_NODE.contains(&provider) && !tables::node_only(provider)
+    tables::provider(provider).t() && !is_in_node(provider)
+}
+/// Whether Node talks to a provider, chat or not.
+pub fn is_in_node(provider: &str) -> bool {
+    LEFT_TO_NODE.iter().any(|name| name == provider) || IN_NODE.contains(&provider) || tables::node_only(provider)
 }
 
 /// Whether this program can sign in with an account.
@@ -67,7 +68,7 @@ fn config(provider: &str) -> &'static Value {
 
 // ── request ─────────────────────────────────────────────────────────────────
 
-fn trim_slash(s: &str) -> &str {
+pub fn trim_slash(s: &str) -> &str {
     s.strip_suffix('/').unwrap_or(s)
 }
 fn own_base<'a>(credentials: &'a Value, fallback: &'a str) -> &'a str {
@@ -80,6 +81,12 @@ pub fn ollama_host(credentials: &Value) -> &str {
     trim_slash(if own.is_empty() { "http://localhost:11434" } else { own })
 }
 
+/// `resolveXiaomiTokenplanBaseUrl(credentials)`
+pub fn token_plan(credentials: &Value) -> &'static str {
+    let c = tables::provider("xiaomi-tokenplan");
+    let regions = c.g("regions");
+    regions.g(credentials.g("providerSpecificData").g("region").s()).nes().unwrap_or_else(|| regions.g(c.g("defaultRegion").s()).s())
+}
 pub fn build_url(provider: &str, model: &str, stream: bool, credentials: &Value) -> Result<String, Failed> {
     let c = config(provider);
     let psd = credentials.g("providerSpecificData");
@@ -87,8 +94,7 @@ pub fn build_url(provider: &str, model: &str, stream: bool, credentials: &Value)
     match provider {
         "ollama-local" => return Ok(format!("{}/api/chat", ollama_host(credentials))),
         "xiaomi-tokenplan" => {
-            let regions = c.g("regions");
-            let base = regions.g(psd.g("region").s()).nes().unwrap_or_else(|| regions.g(c.g("defaultRegion").s()).s());
+            let base = token_plan(credentials);
             if rt.g("format") == "claude" {
                 return Ok(format!("{}/anthropic/v1/messages", jsre!(r"\/v1\/?$").replace(base, "")));
             }

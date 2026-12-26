@@ -243,13 +243,27 @@ impl Node {
     /// Tells a Node that is running what changed in the database, for it keeps some
     /// of that in memory. `token`: the one of this gateway's own tools.
     pub async fn tell(&self, news: &Value, token: Option<String>) {
-        let (true, Some(token)) = (self.is_up(), token) else { return };
-        let request = Request::post("/api/gateway/changed").header("content-type", "application/json").header("x-9r-cli-token", token);
-        let Ok(request) = request.body(Body::from(js::to_utf8(&js::stringify(news)).into_owned())) else { return };
-        let answer = tokio::time::timeout(Duration::from_secs(5), self.forward(request)).await;
-        if !answer.is_ok_and(|a| a.status().is_success()) {
+        if !self.is_up() || token.is_none() {
+            return;
+        }
+        let answer = tokio::time::timeout(Duration::from_secs(5), self.ask("POST", "/api/gateway/changed", news, token)).await;
+        if !answer.is_ok_and(|a| a.is_some_and(|(status, _)| status < 300)) {
             log::err("[Gateway] Node did not take over a change; it will after its next start");
         }
+    }
+    /// One of the dashboard's calls to Node, made by this program itself: status
+    /// and JSON of the answer.
+    pub async fn ask(&self, method: &str, path: &str, body: &Value, token: Option<String>) -> Option<(u16, Value)> {
+        let mut request = Request::builder().method(method).uri(path).header("x-9r-cli-token", token?);
+        let mut sent = String::new();
+        if method != "GET" {
+            request = request.header("content-type", "application/json");
+            sent = js::to_utf8(&js::stringify(body)).into_owned();
+        }
+        let answer = self.forward(request.body(Body::from(sent)).ok()?).await;
+        let status = answer.status().as_u16();
+        let said = axum::body::to_bytes(answer.into_body(), usize::MAX).await.ok()?;
+        Some((status, js::parse_bytes(&said).unwrap_or_default()))
     }
 
     /// Asks one model of a combo that this program does not serve itself.

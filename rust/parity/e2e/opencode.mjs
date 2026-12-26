@@ -33,7 +33,7 @@ function codexes([node, rust]) {
   const says = (h) => (h?.originator === "vansrouter" ? !("version" in h) : h?.originator === "codex_vscode" && h.version === "0.170.0" && /^codex(_vscode|-cli)\/0\.170\.0/.test(h["user-agent"]));
   const own = (c, i) => c.host === "chatgpt.com" && says(rust.calls[i]?.headers);
   if (!node.calls.some(own)) return [node, rust];
-  const strip = (r, sure) => ({ ...r, calls: r.calls.map((c, i) => (own(node.calls[i] ?? c, i) && Object.entries(AS_CODEX).every(([k, v]) => !sure || v.test(c.headers[k])) ? { ...c, headers: Object.fromEntries(Object.entries(c.headers).filter(([k]) => !(k in AS_CODEX))) } : c)) });
+  const strip = (r, sure) => ({ ...r, calls: r.calls.map((c, i) => (own(node.calls[i] ?? c, i) && Object.entries(AS_CODEX).every(([k, v]) => !sure || v.test(c.headers[k]) || (k === "version" && (c.method === "GET" || c.body?.input?.length === 0))) ? { ...c, headers: Object.fromEntries(Object.entries(c.headers).filter(([k]) => !(k in AS_CODEX))) } : c)) });
   // With that much text Node's details are too long to be kept whole.
   const cut = (v) => v?._truncated === true;
   const short = (v, other) => (cut(v) || cut(other) ? "<too long>" : v && typeof v === "object" && !Array.isArray(v) ? Object.fromEntries(Object.entries(v).map(([k, x]) => [k, short(x, other?.[k])])) : v);

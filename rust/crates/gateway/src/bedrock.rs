@@ -81,8 +81,8 @@ fn escape(text: &str) -> String {
     text.chars().map(|c| if rest(c) { format!("%{:02X}", c as u32) } else { c.to_string() }).collect()
 }
 
-/// `signAwsRequest({ … })`: the headers of a POST, with their signature
-/// (Signature Version 4).
+/// `signAwsRequest({ … })`: the headers of a request, with their signature
+/// (Signature Version 4). Without a body it is a GET.
 pub fn sign(url: &str, headers: Headers, body: &[u8], keys: &Keys, region: &str, service: &str, now: i64) -> Result<Headers, Failed> {
     let url = url::Url::parse(url).map_err(|_| Failed::new("Invalid URL"))?;
     let time = js::iso(now).replace(['-', ':'], "");
@@ -100,7 +100,8 @@ pub fn sign(url: &str, headers: Headers, body: &[u8], keys: &Keys, region: &str,
     let names = signed.iter().map(|(k, _)| k.as_str()).collect::<Vec<_>>().join(";");
     let lines: String = signed.iter().map(|(k, v)| format!("{k}:{v}\n")).collect();
     let path = url.path().split('/').map(escape).collect::<Vec<_>>().join("/");
-    let request = format!("POST\n{path}\n\n{lines}\n{names}\n{}", js::sha256_hex(body));
+    let method = if body.is_empty() { "GET" } else { "POST" };
+    let request = format!("{method}\n{path}\n\n{lines}\n{names}\n{}", js::sha256_hex(body));
 
     let scope = [day, region, service, "aws4_request"];
     let key = scope.iter().fold(format!("AWS4{}", keys.secret).into_bytes(), |key, part| js::hmac_sha256(&key, part.as_bytes()).to_vec());
@@ -130,10 +131,21 @@ fn url(provider: &str, model: &str, stream: bool, region: &str) -> Result<String
     Ok(format!("https://bedrock-runtime.{region}.amazonaws.com/model/{}/{action}", escape(model)))
 }
 
+async fn keys_of(account: &Value) -> Result<Keys, Failed> {
+    let profile = account.g("providerSpecificData").g("profile");
+    if profile.t() { aws::keys(profile).await } else { keys(account) }
+}
+/// A question that shows whether Amazon knows the keys: address and headers.
+pub async fn probe(account: &Value) -> Result<(String, Headers), Failed> {
+    let region = region(account)?;
+    let keys = keys_of(account).await?;
+    let url = format!("https://bedrock.{region}.amazonaws.com/foundation-models");
+    let headers = sign(&url, vec![("Accept".into(), "application/json".into())], b"", &keys, &region, SERVICE, js::now_ms())?;
+    Ok((url, headers))
+}
 pub async fn ready(r: &Request<'_>) -> Result<Ready, Failed> {
     let region = region(r.credentials)?;
-    let profile = r.credentials.g("providerSpecificData").g("profile");
-    let keys = if profile.t() { aws::keys(profile).await? } else { keys(r.credentials)? };
+    let keys = keys_of(r.credentials).await?;
     let url = url(r.provider, r.model, r.stream, &region)?;
     // Model and way of answering are in the address.
     let mut body = r.body.clone();

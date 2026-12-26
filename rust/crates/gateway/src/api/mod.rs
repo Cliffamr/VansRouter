@@ -5,11 +5,13 @@
 //! it, and says so in the log. So a call either does all of its work here or none.
 
 mod accounts;
+mod checks;
 mod keys;
 mod lists;
 pub mod login;
 mod nodes;
 pub mod oauth;
+mod offers;
 mod oidc;
 mod pools;
 mod prices;
@@ -190,7 +192,23 @@ fn later(method: &str, path: &str) -> Option<(Later, String)> {
         ("GET", "auth/oidc/callback") => |a| Box::pin(oidc::callback(a)),
         ("POST", "auth/oidc/test") => |a| Box::pin(oidc::test(a)),
         ("POST", "settings/proxy-test") => |a| Box::pin(probe::proxy(a)),
-        _ => return None,
+        ("POST", "providers/validate") => |a| Box::pin(checks::key(a)),
+        ("POST", "providers/test-batch") => |a| Box::pin(checks::many(a)),
+        ("POST", "provider-nodes/validate") => |a| Box::pin(checks::node(a)),
+        ("POST", "models/test") => |a| Box::pin(offers::try_model(a)),
+        ("GET", "providers/suggested-models") => |a| Box::pin(offers::suggested(a)),
+        ("GET", "providers/kilo/free-models") => |a| Box::pin(offers::kilo(a)),
+        _ => {
+            // One record, and what to do with it.
+            let (id, handler): (&str, Later) = match (method, path.split('/').collect::<Vec<_>>().as_slice()) {
+                ("POST", ["providers", id, "test"]) => (id, |a| Box::pin(checks::one(a))),
+                ("GET", ["providers", id, "models"]) => (id, |a| Box::pin(offers::of_account(a))),
+                ("POST", ["providers", id, "test-models"]) => (id, |a| Box::pin(offers::try_all(a))),
+                _ => return None,
+            };
+            let id = String::from_utf8(js::percent_decode(id)).ok().filter(|id| !id.is_empty())?;
+            return Some((handler, id));
+        }
     };
     Some((handler, String::new()))
 }
@@ -222,7 +240,7 @@ pub async fn answer(app: &Arc<App>, request: Request) -> Result<Response, Reques
     if reads && path == "/api/models" {
         ask.open = app.models.open(&app.http).await;
     }
-    let takes_anything = path.starts_with("/api/auth/") || path.starts_with("/api/oauth/");
+    let takes_anything = ["/api/auth/", "/api/oauth/"].iter().any(|p| path.starts_with(p)) || ["/test", "/test-models"].iter().any(|p| path.starts_with("/api/providers/") && path.ends_with(p));
     let (request, reply) = if reads || request.method() == Method::DELETE {
         let reply = work.run(&ask).await;
         (request, reply)

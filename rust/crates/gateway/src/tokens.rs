@@ -346,6 +346,23 @@ pub fn ends_at(seconds: &Value) -> Option<String> {
     let ms = js::to_number(seconds) * 1000.0;
     ms.is_finite().then(|| js::iso(js::now_ms() + ms as i64))
 }
+fn lead_ms(provider: &str) -> f64 {
+    let provider = if provider == "kimi-coding" { "kimi" } else { provider };
+    tables::registry_entry(provider).g("oauth").g("refreshLeadMs").num().unwrap_or(LEAD_MS)
+}
+/// `shouldRefreshCredentials(provider, credentials)`
+pub fn is_due(provider: &str, account: &Value) -> bool {
+    let ends = js::nullish(account.g("expiresAt"), account.g("tokenExpiresAt"));
+    if time_ms(ends).is_some_and(|ends| ends - (js::now_ms() as f64) < lead_ms(provider)) {
+        return true;
+    }
+    let most = tables::registry_entry(provider).g("oauth").g("maxRefreshAgeMs").num().filter(|_| account.g("refreshToken").t());
+    most.is_some_and(|most| {
+        let last = [account.g("lastRefreshAt"), account.g("lastRefresh"), account.g("providerSpecificData").g("lastRefreshAt")];
+        let last = last.into_iter().find(|v| !v.is_null()).and_then(time_ms);
+        last.is_none_or(|at| js::now_ms() as f64 - at >= most)
+    })
+}
 /// `checkAndRefreshToken(provider, credentials)`: the account with a token that
 /// still works for a while.
 pub async fn check(app: &App, provider: &str, mut account: Value) -> Value {
@@ -363,16 +380,10 @@ pub async fn check(app: &App, provider: &str, mut account: Value) -> Value {
             }
         }
     }
-    let lead = tables::registry_entry(provider).g("oauth").g("refreshLeadMs").num().unwrap_or(LEAD_MS);
-    let mut is_due = time_ms(account.g("expiresAt")).is_some_and(|ends| ends - (js::now_ms() as f64) < lead);
-    if let Some(most) = tables::registry_entry(provider).g("oauth").g("maxRefreshAgeMs").num().filter(|_| account.g("refreshToken").t()) {
-        let last = [account.g("lastRefreshAt"), account.g("lastRefresh"), account.g("providerSpecificData").g("lastRefreshAt")];
-        let last = last.into_iter().find(|v| !v.is_null()).and_then(time_ms);
-        is_due |= last.is_none_or(|at| js::now_ms() as f64 - at >= most);
-    }
-    if !is_due {
+    if !is_due(provider, &account) {
         return account;
     }
+    let lead = lead_ms(provider);
     let left = Some(account.g("expiresAt")).filter(|v| v.t()).and_then(js::date_value).map_or(Value::Null, |ends| js::n(js::round((ends - js::now_ms()) as f64 / 1000.0)));
     log::info(TAG, log::with("Refreshing provider credentials proactively", &obj! {
         "provider": provider, "expiresIn": left, "refreshLeadMs": js::n(lead), "lastRefreshAt": js::or(account.g("lastRefreshAt"), &NULL).clone()

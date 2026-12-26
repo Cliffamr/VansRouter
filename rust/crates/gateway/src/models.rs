@@ -244,7 +244,7 @@ impl Models {
     }
 
     /// `fetchModelsFetcherIds(providerId, providerInfo)`
-    async fn catalog(&self, http: &Http, provider: &str, info: &'static Value) -> Vec<String> {
+    pub async fn catalog(&self, http: &Http, provider: &str, info: &'static Value) -> Vec<String> {
         let fetcher = field(info, "modelsFetcher");
         let Some(url) = fetcher.g("url").nes() else { return vec![] };
         let key = format!("catalog:{provider}");

@@ -29,6 +29,8 @@ const ALLOWED: [&str; 14] = [
     "model", "input", "instructions", "tools", "tool_choice", "stream", "store", "reasoning", "service_tier", "include", "prompt_cache_key", "client_metadata", "text", "parallel_tool_calls",
 ];
 
+/// What this program calls itself there.
+pub const NAME: &str = "vansrouter";
 pub fn serves(provider: &str) -> bool {
     provider == "codex"
 }
@@ -306,7 +308,7 @@ fn headers(r: &Request<'_>, lite: bool, session: &str) -> Headers {
         }
     }
     if http::get(&h, "originator").is_none() {
-        http::set(&mut h, "originator", "vansrouter");
+        http::set(&mut h, "originator", NAME);
     }
     if let Some(token) = r.credentials.g("accessToken").nes().or(r.credentials.g("apiKey").nes()) {
         http::set(&mut h, "Authorization", format!("Bearer {token}"));

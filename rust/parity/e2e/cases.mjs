@@ -1,6 +1,7 @@
 // The requests that are sent to both servers. Each case brings its own rows
 // (nodes, accounts, combos, keys), which are removed again afterwards.
 import fs from "node:fs";
+import { checks } from "./checks.mjs";
 import { MODELS as DEVIN } from "./devin.mjs";
 import { programs } from "./opencode.mjs";
 import { FRAMED, PRIVATE, serviceAccount, userAccount } from "./cloud.mjs";
@@ -885,5 +886,6 @@ programs({ add, account, builtin, combo, ask, clients: CLIENTS, devin: DEVIN });
 dashboard({ add, account, builtin, compatible, combo, key, get, post, later, FAR, models, REGISTRY });
 signIn({ add, account, combo, key, get, post, FAR, CLI });
 link({ add, account, get, post, later, FAR });
+checks({ add, account, compatible, key, get, post, later, FAR, models, aliases, PSD, PROVIDERS, REGISTRY, serviceAccount });
 
-export const HOSTS = [...["us-east-1", "eu-west-1"].map((r) => `bedrock-runtime.${r}.amazonaws.com`), "oauth2.googleapis.com", "auth.x.ai", PORTAL, SERVICE, ...PLACES, ...AMAZON, ...new Set([...JSON.stringify([PROVIDERS, MEDIA]).matchAll(/https:\/\/([a-zA-Z0-9.-]+[a-zA-Z0-9])/g)].map((m) => m[1]))];
+export const HOSTS = [...["us-east-1", "eu-west-1"].flatMap((r) => [`bedrock-runtime.${r}.amazonaws.com`, `bedrock.${r}.amazonaws.com`]), "oauth2.googleapis.com", "auth.x.ai", "api.fal.ai", "aiplatform.googleapis.com", "models.contoh.id", PORTAL, SERVICE, ...PLACES, ...AMAZON, ...new Set([...JSON.stringify([PROVIDERS, MEDIA, REGISTRY]).matchAll(/https:\/\/([a-zA-Z0-9.-]+[a-zA-Z0-9])/g)].map((m) => m[1]))];

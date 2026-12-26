@@ -172,6 +172,18 @@ pub async fn answer(State(server): State<Arc<Server>>, ConnectInfo(peer): Connec
     }
 }
 
+/// A request this program makes to itself, the way a client would.
+pub fn from_here(app: Arc<App>, mut request: Request) -> Pin<Box<dyn Future<Output = Response> + Send>> {
+    guard::identify(request.headers_mut(), std::net::Ipv4Addr::LOCALHOST.into());
+    Box::pin(async move {
+        match (Task::of(request.method(), request.uri().path()), settings_for(&app, &request)) {
+            (Some(Task::Chat(dialect)), Some(settings)) => talk(app, settings, request, dialect).await,
+            (Some(Task::Work(kind)), Some(settings)) => order(app, settings, request, kind).await,
+            _ => app.node.forward(request).await,
+        }
+    })
+}
+
 // ── requests with a body ────────────────────────────────────────────────────
 
 fn max_body() -> f64 {

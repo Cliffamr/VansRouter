@@ -242,9 +242,7 @@ impl Http {
         if kind.fresh {
             b = b.pool_max_idle_per_host(0);
         }
-        if !kind.redirects {
-            b = b.redirect(reqwest::redirect::Policy::none());
-        }
+        b = b.redirect(if kind.redirects { reqwest::redirect::Policy::limited(20) } else { reqwest::redirect::Policy::none() });
         for c in &self.extra_roots {
             b = b.add_root_certificate(c.clone());
         }
@@ -310,7 +308,7 @@ impl Http {
                 }
                 Err(e) => {
                     log::err(&format!("[ProxyFetch] Proxy failed, falling back to direct: {}", e.message));
-                    self.send(&call, call.url, &call.headers, None, fresh).await
+                    self.direct(&call).await
                 }
                 ok => ok,
             };
@@ -318,7 +316,20 @@ impl Http {
         if route.strict && (route.pool.is_some() || route.enabled || !route.url.is_empty()) {
             return Err(Failed::new("[ProxyFetch] Proxy required but none resolved (strictProxy=true)"));
         }
-        self.send(&call, call.url, &call.headers, None, fresh).await
+        self.direct(&call).await
+    }
+    /// A connection that was kept open can turn out to be dead. What only reads
+    /// is asked again on a new one.
+    async fn direct(&self, call: &Call<'_>) -> Result<reqwest::Response, Failed> {
+        let answer = self.send(call, call.url, &call.headers, None, call.fresh).await;
+        let is_dead = |e: &Failed| e.cause.as_deref().is_some_and(|c| c.starts_with("UND_ERR_SOCKET") || c.starts_with("ECONNRESET"));
+        let may_repeat = !call.fresh && matches!(call.method, reqwest::Method::GET | reqwest::Method::HEAD);
+        match answer {
+            Err(e) if may_repeat && is_dead(&e) && !matches!(js::env("FETCH_FRESH_RETRY").as_deref().map(js::trim).map(str::to_lowercase).as_deref(), Some("off" | "0" | "false" | "no")) => {
+                self.send(call, call.url, &call.headers, None, true).await
+            }
+            answer => answer,
+        }
     }
 }
 

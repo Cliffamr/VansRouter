@@ -21,7 +21,7 @@ function plain(value) {
     .replace(/"(conversationId|userEventId|userUniqueMessageId)": "[^"]*"/g, '"$1": "<id>"')
     // Made up by the code for Node-only providers.
     .replace(/"(project|sessionId|traceparent|x-statsig-id|x-iflow-signature)": "[^"]*"/g, '"$1": "<random>"')
-    .replace("application/json, application/json", "application/json")
+    .replaceAll("application/json, application/json", "application/json").replaceAll("2023-06-01, 2023-06-01", "2023-06-01")
     .replace(/\b20\d\d-\d\d-\d\dT[\d:.]+Z/g, "<date>")
     .replace(/\[\d\d:\d\d:\d\d\]/g, "[<time>]")
     // Made of the time alone: two in one millisecond are the same.
@@ -30,7 +30,7 @@ function plain(value) {
     .replace(/"id": "(<ms>|\d{13}|<date>)-[0-9a-z]{4,10}(-[^"]*)?"/g, '"id": "<id>$2"')
     .replace(/\b1[789]\d{11}\b/g, "<ms>").replace(/\b1[789]\d{8}\b/g, (m) => (m === "1760000000" ? m : "<s>"))
     .replace(/"expiresIn": 359\d/g, '"expiresIn": 3599').replace(/"expiresIn": 2\d{8}/g, '"expiresIn": <until 2035>')
-    .replace(/"(ttft|total|latencyMs|firstByteMs|duration\w*)": ?\d+/g, '"$1": 0')
+    .replace(/"(ttft|total|latencyMs|firstByteMs|duration\w*)": ?\d+/g, '"$1": 0').replace(/latencyMs\\":\d+/g, 'latencyMs\\":0')
     .replace(/((?:response_time|upstream_latency)_ms\\":)\d+/g, "$1<n>")
     .replace(/\b\d+(\.\d+)?m?s\b/g, "<n>s").replace(/\bms=\d+/g, "ms=<n>")
     .replace(/127\.0\.0\.1:\d+/g, "127.0.0.1:<port>")
@@ -85,6 +85,16 @@ const BETTER = [
   [/^program\/codex\/compact$/, (r) => r.calls.length === 3 && r.calls.every((c) => c.url === "/backend-api/codex/responses/compact"), ["usage", "accounts"]],
   // Node leaves the old end of a token with the new one.
   [/^renewal\/video\/refused(-still)?$/, (r) => r.accounts.every((a) => a.data.expiresIn === 3600), ["answers", "calls", "usage", "log"]],
+  // Tokens that were renewed while an account was tried out get lost in Node when
+  // the account does not work all the same.
+  [/^dashboard\/check\/renewed-in-vain\/(codex|nous)$/, (r) => r.accounts.every((a) => /-baru$/.test(a.data.accessToken) && /-baru$/.test(a.data.refreshToken)), ["answers", "calls", "log"]],
+  // The recording Node makes up to try a model that writes down speech arrives as
+  // the text "[object FormData]".
+  [/^dashboard\/check\/ping-stt\//, (r) => r.calls.length > 0 && r.calls.every((c) => /^multipart/.test(c.headers["content-type"])) && !r.answers[0].body.includes("Invalid multipart"), []],
+  // With Cline it also renews with the same old token once more, and stumbles
+  // over a connection that breaks.
+  [/^dashboard\/check\/renewed-in-vain\/cline$/, (r) => r.accounts.every((a) => /-baru$/.test(a.data.accessToken) && a.data.testStatus === "error") && r.calls.filter((c) => c.body).length === 6, ["usage"]],
+  [/^dashboard\/check\/signed-in\/cline$/, (r) => r.answers[8].body.includes('"error":"fetch failed"') && r.accounts[8].data.testStatus === "error", ["calls"]],
   [/^search\/own-address\/moved-inside$/, (r) => r.answers[0].status === 502 && r.answers[0].body.includes("Blocked URL: private IP") && r.calls.length === 1, ["usage"]],
 ];
 /** Node sends the text "[object FormData]" to Cloudflare in place of the form:
@@ -97,11 +107,12 @@ const DIRECTIONS = (c) => c.host === "auth.x.ai" && c.url === "/.well-known/open
 /** Combo members the gateway asks Node for arrive there as requests of their own,
  *  and what both print about them can come in any order. */
 const ASKED = /^combo\/(node|unknown)-member/;
-const PARALLEL = /^(combo\/(fusion|timeout|(node|unknown)-member)|key\/|(dashboard\/)?models\/)|^dashboard\/(login\/|keys\/use$)|^refused\/methods$|^provider\/kimchi\/|\/keys$/;
+const PARALLEL = /^(combo\/(fusion|timeout|(node|unknown)-member)|key\/|(dashboard\/)?models\/)|^dashboard\/(login\/|keys\/use$|check\/(batch|ping-all))|^refused\/methods$|^provider\/kimchi\/|\/keys$/;
 /** With a new key for the models, Node also writes the proxy it picked for this
  *  one request to the account. */
 const PICKED = ["connectionProxyEnabled", "connectionProxyUrl", "connectionNoProxy", "connectionProxyPoolId", "vercelRelayUrl", "proxyPoolId", "noFitPool", "strictProxy"];
 const unpicked = ({ data: { providerSpecificData: own, ...data }, ...a }) => ({ ...a, data: { ...data, providerSpecificData: own && Object.fromEntries(Object.entries(own).filter(([k]) => !PICKED.includes(k))) } });
+const sorted = (v) => (v && typeof v === "object" && !Array.isArray(v) ? Object.fromEntries(Object.entries(v).sort(([a], [b]) => (a < b ? -1 : 1)).map(([k, x]) => [k, sorted(x)])) : v);
 function view(r, name) {
   r = { ...r, calls: r.calls.filter((c) => !CATALOGUE(c) && !DIRECTIONS(c)) };
   // An end that is no time is `null` there, and here not written down.
@@ -115,6 +126,10 @@ function view(r, name) {
   // object over several lines is left out.
   const log = (from) => r.log.filter((l) => l.from === from && !KNOWN.test(l.line)).map((l) => line(l.line)).filter((l) => !/^(\s|\})/.test(l))
     .filter((l) => !ASKED.test(name) || !l.includes("📥")).map((l) => (ASKED.test(name) ? l.replace(/ POST \S+ → /, " POST … → ") : l));
+  // What is added up over a day names the models in the order they finished.
+  if (/\/ping-all$/.test(name)) r = { ...r, records: { ...r.records, usageDaily: r.records.usageDaily.map((d) => ({ ...d, data: sorted(JSON.parse(d.data)) })) } };
+  // Node writes these to its console in another shape when an account is tried out.
+  if (/^dashboard\/check\/renewed/.test(name)) r = { ...r, log: r.log.filter((l) => !/TOKEN_REFRESH|Error refreshing cline token/.test(l.line)) };
   // For JSON one side counts, the other sends it in pieces.
   const length = (h) => (/^audio/.test(h["content-type"]) ? { "content-length": h["content-length"] } : {});
   const pick = (h, keys) => Object.fromEntries(keys.filter((k) => h[k] !== undefined).map((k) => [k, h[k]]));

@@ -138,7 +138,7 @@ pub fn with_quota(ask: &Ask) -> Answer {
 // ── adding ──────────────────────────────────────────────────────────────────
 
 /// `normalizeProviderId(provider)`
-fn provider_id(given: &str) -> Result<String, Stop> {
+pub fn provider_id(given: &str) -> Result<String, Stop> {
     let given = super::name(js::trim(given))?;
     if ui_entry(given).t() {
         return Ok(given.to_owned());
@@ -158,7 +158,7 @@ fn is_custom_embedding(provider: &str) -> bool {
 }
 /// What the user's own servers are called when one is missing; `None` for
 /// other providers.
-fn own_kind(provider: &str) -> Option<&'static str> {
+pub fn own_kind(provider: &str) -> Option<&'static str> {
     if is_openai_compatible(provider) {
         Some("OpenAI Compatible")
     } else if is_anthropic_compatible(provider) {
