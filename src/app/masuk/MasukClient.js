@@ -22,7 +22,20 @@ function loginReducer(state, action) {
   }
 }
 
-export default function MasukClient({ initialAuth }) {
+// Used when the status cannot be read: ask for a password.
+const FALLBACK_AUTH = { hasPassword: true, authMode: "password", oidcConfigured: false, oidcLoginLabel: "Masuk dengan OIDC", requireLogin: true };
+
+async function loadAuthStatus() {
+  try {
+    const res = await fetch("/api/auth/status", { cache: "no-store" });
+    return res.ok ? await res.json() : FALLBACK_AUTH;
+  } catch {
+    return FALLBACK_AUTH;
+  }
+}
+
+export default function MasukClient() {
+  const [initialAuth, setInitialAuth] = useState(null);
   const [password, setPassword] = useState("");
   const [state, dispatch] = useReducer(loginReducer, { error: "", resetHint: "", retryAfter: 0, loading: false, mustChangePassword: false });
   const { error, resetHint, retryAfter, loading, mustChangePassword } = state;
@@ -32,6 +45,13 @@ export default function MasukClient({ initialAuth }) {
   const oidcConfigured = initialAuth?.oidcConfigured || false;
   const oidcLoginLabel = initialAuth?.oidcLoginLabel || "Masuk dengan OIDC";
   const router = useRouter();
+
+  // The page itself is the same for everybody, so it can be built ahead of time.
+  useEffect(() => {
+    let mounted = true;
+    loadAuthStatus().then((auth) => { if (mounted) setInitialAuth(auth); });
+    return () => { mounted = false; };
+  }, []);
 
   useEffect(() => {
     if (retryAfter <= 0) return;

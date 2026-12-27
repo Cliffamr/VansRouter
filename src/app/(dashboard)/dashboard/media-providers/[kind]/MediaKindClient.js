@@ -32,7 +32,7 @@ function MediaProviderCardStatus({ isNoAuth, allDisabled, total, connected, erro
   );
 }
 
-function MediaProviderCard({ provider, kind, connections, isCustom, onToggle }) {
+function MediaProviderCard({ provider, kind, connections, loading, isCustom, onToggle }) {
   const providerInfo = AI_PROVIDERS[provider.id];
   const isNoAuth = !!providerInfo?.noAuth;
 
@@ -73,7 +73,7 @@ function MediaProviderCard({ provider, kind, connections, isCustom, onToggle }) 
               <h3 className="font-semibold text-sm">{provider.name}</h3>
               <div className="flex items-center gap-2 mt-0.5 flex-wrap">
                 {isCustom && <Badge variant="default" size="sm">Custom</Badge>}
-                <MediaProviderCardStatus isNoAuth={isNoAuth} allDisabled={allDisabled} total={total} connected={connected} error={error} />
+                {!loading && <MediaProviderCardStatus isNoAuth={isNoAuth} allDisabled={allDisabled} total={total} connected={connected} error={error} />}
               </div>
             </div>
           </div>
@@ -139,23 +139,48 @@ function ComboList({ combos }) {
   );
 }
 
-export default function MediaKindClient({ initialConnections, initialNodes, initialCombos }) {
+async function loadJson(path) {
+  try {
+    const res = await fetch(path, { cache: "no-store" });
+    return res.ok ? await res.json() : {};
+  } catch {
+    return {};
+  }
+}
+
+export default function MediaKindClient() {
   const { kind } = useParams();
   const router = useRouter();
-  const [connections, setConnections] = useState(initialConnections || []);
-  const [customNodes, setCustomNodes] = useState(initialNodes || []);
-  const [combos, setCombos] = useState(initialCombos || []);
+  const [connections, setConnections] = useState([]);
+  const [customNodes, setCustomNodes] = useState([]);
+  const [combos, setCombos] = useState([]);
+  const [loading, setLoading] = useState(true);
   const [showAddCustomEmbedding, setShowAddCustomEmbedding] = useState(false);
+
+  // Asked for by the browser: these answers leave out keys and tokens.
+  useEffect(() => {
+    let mounted = true;
+    Promise.all(["/api/providers", "/api/provider-nodes", "/api/combos"].map(loadJson)).then(([providers, nodes, all]) => {
+      if (!mounted) return;
+      setConnections(providers.connections || []);
+      setCustomNodes((nodes.nodes || []).filter((n) => n.type === "custom-embedding"));
+      setCombos(all.combos || []);
+      setLoading(false);
+    });
+    return () => { mounted = false; };
+  }, []);
 
   // webSearch/webFetch listing pages are merged into /web — return null and let server handle
   const kindConfig = MEDIA_PROVIDER_KINDS.find((k) => k.id === kind);
   const isEmbedding = kind === "embedding";
   const supportsCombo = COMBO_KINDS.has(kind);
 
-  if (kind === "webSearch" || kind === "webFetch") {
-    router.replace("/dashboard/media-providers/web");
-    return null;
-  }
+  const isWeb = kind === "webSearch" || kind === "webFetch";
+  useEffect(() => {
+    if (isWeb) router.replace("/dashboard/media-providers/web");
+  }, [isWeb, router]);
+
+  if (isWeb) return null;
   if (!kindConfig) return notFound();
 
   const providers = getProvidersByKind(kind);
@@ -238,6 +263,7 @@ export default function MediaKindClient({ initialConnections, initialNodes, init
               provider={provider}
               kind={kind}
               connections={connections}
+              loading={loading}
               onToggle={handleToggleProvider}
             />
           ))}
@@ -247,6 +273,7 @@ export default function MediaKindClient({ initialConnections, initialNodes, init
               provider={provider}
               kind={kind}
               connections={connections}
+              loading={loading}
               isCustom
               onToggle={handleToggleProvider}
             />
