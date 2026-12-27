@@ -82,6 +82,24 @@ function isFromFront(req, isLoopback) {
     && crypto.timingSafeEqual(given, expected);
 }
 
+// What has to happen once after a start: applying the saved outbound proxy,
+// resuming tunnels (src/app/api/init/route.js). No page does it, they are files.
+let hasBegun = require.main !== module;
+function beginOnce(server) {
+  if (hasBegun) return;
+  hasBegun = true;
+  server.once("listening", () => {
+    const { address, port } = server.address();
+    const ask = ([host, ...others]) => {
+      http.get({ host, port, path: "/api/init", agent: false }, (res) => res.resume()).on("error", (error) => {
+        if (others.length) ask(others);
+        else console.error(`[Server] The work after the start was not done: ${error.message}`);
+      });
+    };
+    ask(address === "0.0.0.0" || address === "::" ? ["127.0.0.1", "::1"] : [address]);
+  });
+}
+
 // Wrap Next standalone HTTP server: derive client IP from the TCP socket
 // (unspoofable) and strip client-supplied forwarding headers so downstream
 // rate-limiting keys on the real peer address instead of attacker-controlled XFF.
@@ -113,6 +131,7 @@ http.createServer = (...args) => {
     return handler(req, res);
   };
   const server = origCreate(...rest, wrapped);
+  beginOnce(server);
   const origEmit = server.emit;
 
   // JBR 25 sends h2c upgrades that the HTTP/1.1 server would otherwise close.
