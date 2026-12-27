@@ -6,6 +6,7 @@ import { small, PLACES as ELSEWHERE } from "./small.mjs";
 import { plans, PLACES as PLANS } from "./plans.mjs";
 import { voices, PLACES as VOICES } from "./voices.mjs";
 import { tools, PLACES as SHOPS } from "./tools.mjs";
+import { headroom, PLACES as SHORT } from "./headroom.mjs";
 import { translator } from "./translator.mjs";
 import { MODELS as DEVIN } from "./devin.mjs";
 import { programs } from "./opencode.mjs";
@@ -895,7 +896,8 @@ checks({ add, account, compatible, key, get, post, later, FAR, models, aliases, 
 small({ add, account, combo, get, post, FAR, REGISTRY, session, CLI });
 plans({ add, account, get, post, later, FAR });
 voices({ add, account, get, post, session, FAR });
+headroom({ add, get, post, FAR, session, CLI });
 tools({ add, account, key, get, post, FAR, REGISTRY, session, CLI });
 translator({ add, account, builtin, compatible, combo, post, later, FAR, BODIES, PROVIDERS, models, aliases, WEATHER });
 
-export const HOSTS = [...["us-east-1", "eu-west-1"].flatMap((r) => [`bedrock-runtime.${r}.amazonaws.com`, `bedrock.${r}.amazonaws.com`]), "oauth2.googleapis.com", "auth.x.ai", "api.fal.ai", "aiplatform.googleapis.com", "models.contoh.id", ...ELSEWHERE, ...PLANS, ...VOICES, ...SHOPS, PORTAL, SERVICE, ...PLACES, ...AMAZON, ...new Set([...JSON.stringify([PROVIDERS, MEDIA, REGISTRY]).matchAll(/https:\/\/([a-zA-Z0-9.-]+[a-zA-Z0-9])/g)].map((m) => m[1]))];
+export const HOSTS = [...["us-east-1", "eu-west-1"].flatMap((r) => [`bedrock-runtime.${r}.amazonaws.com`, `bedrock.${r}.amazonaws.com`]), "oauth2.googleapis.com", "auth.x.ai", "api.fal.ai", "aiplatform.googleapis.com", "models.contoh.id", ...ELSEWHERE, ...PLANS, ...VOICES, ...SHOPS, ...SHORT, PORTAL, SERVICE, ...PLACES, ...AMAZON, ...new Set([...JSON.stringify([PROVIDERS, MEDIA, REGISTRY]).matchAll(/https:\/\/([a-zA-Z0-9.-]+[a-zA-Z0-9])/g)].map((m) => m[1]))];

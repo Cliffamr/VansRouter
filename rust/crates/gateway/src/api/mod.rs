@@ -6,6 +6,7 @@
 
 mod accounts;
 mod checks;
+mod headroom;
 mod keys;
 mod lists;
 pub mod login;
@@ -95,8 +96,9 @@ fn may_come_in(app: &App, method: &str, path: &str, headers: &HeaderMap) -> bool
         "/api/health" | "/api/ready" | "/api/init" | "/api/locale" | "/api/version" => true,
         "/api/shutdown" => guard::is_own_tool(app, headers) || guard::session(app, headers).is_some(),
         p if p.starts_with("/api/auth/oidc/") => true,
-        "/api/auth/reset-password" => guard::is_own_tool(app, headers) || (guard::is_local(headers) && guard::may_use_dashboard(app, headers)),
-        "/api/cli-tools/cowork-settings" => guard::is_own_tool(app, headers) || (guard::is_local(headers) && guard::may_use_dashboard(app, headers)),
+        "/api/auth/reset-password" | "/api/cli-tools/cowork-settings" => guard::may_change_machine(app, headers),
+        "/api/headroom/start" | "/api/headroom/stop" => guard::may_change_machine(app, headers),
+        p if p.starts_with("/api/mcp/") => guard::may_change_machine(app, headers),
         "/api/settings/database" => guard::is_own_tool(app, headers) || guard::session(app, headers).is_some(),
         "/api/settings" if method == "PATCH" && guard::may_change_password(app, headers) => true,
         _ => guard::may_use_dashboard(app, headers),
@@ -182,6 +184,8 @@ fn route(method: &str, path: &str) -> Option<(Handler, String)> {
         ("PUT", ["provider-nodes", id]) => (nodes::update, id),
         ("DELETE", ["provider-nodes", id]) => (nodes::delete, id),
 
+        ("GET", ["mcp", id, "sse"]) => (headroom::no_events, id),
+        ("POST", ["mcp", id, "message"]) => (headroom::no_message, id),
         (_, ["cli-tools", tool]) => (tools::route(method, tool)?, tool),
 
         ("GET", ["providers"]) => (accounts::list, ""),
@@ -220,6 +224,13 @@ fn later(method: &str, path: &str) -> Option<(Later, String)> {
         ("GET", "auth/oidc/callback") => |a| Box::pin(oidc::callback(a)),
         ("POST", "auth/oidc/test") => |a| Box::pin(oidc::test(a)),
         ("GET", "version") => |a| Box::pin(small::version(a)),
+        ("GET", "headroom/status") => |a| Box::pin(headroom::status(a)),
+        ("POST", "headroom/start") => |a| Box::pin(headroom::start(a)),
+        ("POST", "headroom/stop") => |a| Box::pin(headroom::stop(a)),
+        ("POST", "headroom/restart") => |a| Box::pin(headroom::restart(a)),
+        ("GET", "headroom/extras") => |a| Box::pin(headroom::show_extras(a)),
+        ("POST", "headroom/extras") => |a| Box::pin(headroom::add_extras(a)),
+        ("DELETE", "headroom/extras") => |a| Box::pin(headroom::remove_extras(a)),
         ("GET", "cli-tools/all-statuses") => |a| Box::pin(tools::statuses(a)),
         ("GET", "cli-tools/devin-settings") => |a| Box::pin(tools::devin(a)),
         ("GET", "cli-tools/cowork-mcp-registry") => |a| Box::pin(tools::cowork::registry(a)),
@@ -268,7 +279,7 @@ fn later(method: &str, path: &str) -> Option<(Later, String)> {
 fn takes_anything(method: &str, path: &str) -> bool {
     let ends = |all: &[&str]| all.iter().any(|end| path.ends_with(end));
     match path.strip_prefix("/api/").and_then(|p| p.split('/').next()) {
-        Some("auth" | "oauth" | "locale" | "shutdown") => true,
+        Some("auth" | "oauth" | "locale" | "shutdown" | "headroom" | "mcp") => true,
         Some("providers") => ends(&["/test", "/test-models", "/overrides"]),
         Some("proxy-pools") => ends(&["/test", "/import-public", "/clear", "/clear-all"]),
         Some("usage") => ends(&["-reset", "/codex-reset-credits"]),
@@ -293,6 +304,9 @@ impl Work {
 
 /// Answers a call; `Err` holds it as it came, for Node.
 pub async fn answer(app: &Arc<App>, request: Request) -> Result<Response, Request> {
+    if request.uri().path().starts_with(headroom::PAGES) {
+        return headroom::page(app, request).await;
+    }
     let (method, path) = (request.method().as_str(), request.uri().path());
     let found = later(method, path).map(|(h, id)| (Work::Later(h), id)).or_else(|| route(method, path).map(|(h, id)| (Work::Now(h), id)));
     let Some((work, id)) = found else { return Err(request) };

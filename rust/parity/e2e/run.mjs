@@ -115,6 +115,7 @@ async function play(side, port) {
     for (const step of c.steps) {
       const given = (name) => JSON.stringify(jar.get(name) ?? "").slice(1, -1);
       const cookies = () => [...jar].filter(([name]) => !name.startsWith("id ")).map((c) => c.join("=")).join("; ");
+      if (step.late) await wait(step.late);
       const answer = await call(step.port || port, JSON.parse(text(step).replaceAll(CLI, cli).replace(/<cookie (\w+)>/g, (_, name) => given(name)).replace(/<(id \d+)>/g, (_, id) => given(id)).replace("<cookies>", cookies)));
       // What a browser keeps, and the names of new records.
       for (const [, name, value, more] of (answer.headers["set-cookie"] || []).map((x) => /^([^=]+)=([^;]*)(.*)/.exec(x))) value && !/=Thu, 01 Jan 1970/.test(more) ? jar.set(name, value) : jar.delete(name);
@@ -125,7 +126,7 @@ async function play(side, port) {
       if (c.name.startsWith("dashboard/")) Object.assign(answer, { by: step.any ? "any" : side === "node" ? (step.node ? "node" : "gateway") : by, at: Date.now() });
       answers.push(answer);
       if (c.files) {
-        answer.body = answer.body.replaceAll(s.dir, "<home>");
+        answer.body = answer.body.replaceAll(s.dir, "<home>").replace(/"(pid|managedPid)":\d+/, '"$1":<pid>');
         homes.push(tools.found(s.dir));
       }
       // Accounts of one millisecond have no order.

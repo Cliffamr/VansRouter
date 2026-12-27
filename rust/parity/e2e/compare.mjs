@@ -55,10 +55,11 @@ function unclocked(answer) {
 // that closed before its start, which Node leaves to a timer. The identity
 // headers of Claude Code matter to Node only. Node calls it an error of Bedrock
 // when the client leaves.
+// It closes the file twice into which Headroom writes, when that ends.
 // Next says so when it cannot pass on an answer that was cut. A circuit breaker
 // opens after five failures in 30 s; if after fewer, it still counts those of the
 // cases before, and how many fall into that time depends on the speed.
-const KNOWN = /\[TOKEN_REFRESH\] (Retry \d|Attempt \d|All \d retry)|\[PENDING\] END \(ERROR\)|\[ClaudeHeaders\]|Bedrock stream read failed: This operation was aborted|failed to pipe response|circuit breaker opened after [1-4] failures/;
+const KNOWN = /\[TOKEN_REFRESH\] (Retry \d|Attempt \d|All \d retry)|\[PENDING\] END \(ERROR\)|\[ClaudeHeaders\]|Bedrock stream read failed: This operation was aborted|failed to pipe response|EBADF: bad file descriptor, close|circuit breaker opened after [1-4] failures/;
 const line = (l) => l.replace(/^(Error deploying .* relay: )\w*Error: /, "$1").replace(/^(Cloudflare \S+( \S+)? error: ).*/, "$1").replace(/(bin=)\S+?\/(node|rust)\//, "$1<home>/").replace("OpenCode free lane overloaded", "OpenCode overloaded").replace(/(proactively \{"provider":"[\w-]+","expiresIn":)-?\d+/, "$1<n>").replace(/( ct=\S+.* cl=)(\d+|\?)$/, "$1<n>").replace(/(SSE→JSON failed: TypeError: terminated).*/, "$1").replace(/\[(\[ProviderFailure\] .*)\] undefined$/, "$1").replace(/(Failed to parse JSON from \S+:) (?!terminated|Unexpected end of JSON input).*/, "$1 <why>");
 /** Requests that run side by side finish in any order. */
 const ordered = (list) => {
@@ -161,7 +162,9 @@ function view(r, name) {
   const length = (h) => (/^audio/.test(h["content-type"]) ? { "content-length": h["content-length"] } : {});
   const pick = (h, keys) => Object.fromEntries(keys.filter((k) => h[k] !== undefined).map((k) => [k, h[k]]));
   const cookies = (a) => (a.headers["set-cookie"] ? { location: a.headers.location && known(a.headers.location, a.headers["set-cookie"]), "set-cookie": a.headers["set-cookie"].map((c) => tidy(c, a.at)).sort() } : {});
-  const drop = (h) => Object.fromEntries(Object.entries(h).filter(([k]) => !CALL_NOISE.includes(k)).sort());
+  // Node tells Headroom what it notes for itself, a secret among it.
+  const isOurs = (k) => /^dashboard\/headroom\//.test(name) && /^x-(9r|forwarded)-/.test(k);
+  const drop = (h) => Object.fromEntries(Object.entries(h).filter(([k]) => !CALL_NOISE.includes(k) && !isOurs(k)).sort());
   return {
     answers: r.answers.map((a) => ({ status: a.status, how: a.how, headers: { ...pick(a.headers, SAME_HEADERS), ...length(a.headers), ...cookies(a) }, body: settle(a.at ? unclocked(a) : a.body).split("\n") })),
     ...(r.answers.some((a) => a.by) ? { by: r.answers.map((a) => a.by) } : {}),

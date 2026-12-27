@@ -19,6 +19,7 @@ import { relayed } from "./small.mjs";
 import { planned } from "./plans.mjs";
 import { voiced } from "./voices.mjs";
 import { served } from "./tools.mjs";
+import { shortened } from "./headroom.mjs";
 
 const TEXT = ["Halo", " dunia", " — ini ", "jawaban ", "tiruan ✓", "."];
 const NOW = 1_760_000_000;
@@ -224,7 +225,7 @@ export async function startMock({ hosts = [], dir }) {
     const signed = cloud.amazon({ ...call, raw });
     const key = signed?.key || (h.authorization || "").replace(/^\S+ /, "") || ["x-api-key", "x-goog-api-key", "api-key", "x-key", "xi-api-key", "x-subscription-token"].map((n) => h[n]).find(Boolean) || url.searchParams.get("key") || url.searchParams.get("api_key") || "";
     const nth = (what) => { const n = counts.get(what) || 0; counts.set(what, n + 1); return n; };
-    const token = checked({ ...call, key }) || planned({ ...call, key }) || voiced({ ...call, key }) || relayed(call, nth) || served(call, nth) || cloud.google({ ...call, raw, body: call }) || openid({ method: req.method, host, path: url.pathname, raw }) || linked({ ...call, raw }, nth) || amazon({ ...call, raw }, nth) || renewed({ ...call, raw });
+    const token = checked({ ...call, key }) || planned({ ...call, key }) || voiced({ ...call, key }) || relayed(call, nth) || served(call, nth) || shortened(call) || cloud.google({ ...call, raw, body: call }) || openid({ method: req.method, host, path: url.pathname, raw }) || linked({ ...call, raw }, nth) || amazon({ ...call, raw }, nth) || renewed({ ...call, raw });
     if (token?.form || call.form) call.body = token.form || call.form;
     calls.push(call);
     open += 1;

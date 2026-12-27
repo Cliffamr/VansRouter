@@ -7,7 +7,7 @@ import { DatabaseSync } from "node:sqlite";
 // ── the home ────────────────────────────────────────────────────────────────
 
 /** Everything these tools keep. */
-const PLACES_AT_HOME = [".claude", ".claude.json", ".codex", ".config", ".factory", ".openclaw", ".agen", ".hermes", ".cline", ".local/share/kilo", ".deepseek", ".jcode", ".grok", ".pi", ".omp", ".forge", ".smelt", ".codewhale"];
+const PLACES_AT_HOME = ["headroom", ".local/bin", ".claude", ".claude.json", ".codex", ".config", ".factory", ".openclaw", ".agen", ".hermes", ".cline", ".local/share/kilo", ".deepseek", ".jcode", ".grok", ".pi", ".omp", ".forge", ".smelt", ".codewhale"];
 const PROGRAMS = ["claude", "codex", "opencode", "droid", "openclaw", "hermes", "cline", "kilo", "deepseek", "jcode", "grok", "pi", "omp", "crush", "forge", "smelt", "codewhale"];
 const KEYS = "CREATE TABLE auth_credentials (id INTEGER PRIMARY KEY, provider TEXT, credential_type TEXT, data TEXT, disabled_cause TEXT, identity_key TEXT, created_at INTEGER, updated_at)";
 
@@ -25,7 +25,7 @@ export function furnish(home, files) {
       continue;
     }
     const text = Buffer.isBuffer(content) ? content : (typeof content === "string" ? content : JSON.stringify(content, null, 2)).replaceAll("HOME", home);
-    fs.writeFileSync(at, text, { mode: file.startsWith("programs/") ? 0o755 : 0o644 });
+    fs.writeFileSync(at, text, { mode: /^(programs|\.local\/bin)\//.test(file) ? 0o755 : 0o644 });
   }
 }
 /** What is there now. */
@@ -35,6 +35,7 @@ export function found(home) {
     const about = fs.lstatSync(whole, { throwIfNoEntry: false });
     if (!about) return [];
     if (about.isDirectory()) return [[`${at}/`, ""], ...fs.readdirSync(whole).sort().flatMap((name) => list(`${at}/${name}`))];
+    if (at.endsWith(".pid")) return [[at, "a number"]];
     if (!at.endsWith(".db")) return [[at, fs.readFileSync(whole, "utf8").replaceAll(home, "<home>")]];
     if (about.size === 0) return [[at, "empty"]];
     const db = new DatabaseSync(whole);

@@ -157,6 +157,12 @@ pub fn may_use_dashboard(app: &App, headers: &HeaderMap) -> bool {
         || blocking(|| settings::get(&app.db)).is_ok_and(|s| s.g("requireLogin") == &Value::Bool(false))
 }
 
+/// `canAccessLocalOnlyRoute(request)`: for what starts programs or gives away
+/// secrets of this machine.
+pub fn may_change_machine(app: &App, headers: &HeaderMap) -> bool {
+    is_own_tool(app, headers) || (is_local(headers) && may_use_dashboard(app, headers))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

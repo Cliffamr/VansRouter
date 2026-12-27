@@ -879,6 +879,11 @@ static ENV_FILES: OnceLock<HashMap<String, String>> = OnceLock::new();
 pub fn set_env_files(found: HashMap<String, String>) {
     let _ = ENV_FILES.set(found);
 }
+/// Those that are not in the environment of this process.
+pub fn env_files() -> impl Iterator<Item = (&'static str, &'static str)> {
+    let all = ENV_FILES.get().into_iter().flatten();
+    all.filter(|(name, _)| std::env::var_os(name).is_none()).map(|(name, value)| (name.as_str(), value.as_str()))
+}
 /// `process.env.NAME`
 pub fn env(name: &str) -> Option<String> {
     std::env::var(name).ok().or_else(|| ENV_FILES.get()?.get(name).cloned())
