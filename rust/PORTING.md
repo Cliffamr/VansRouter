@@ -31,12 +31,18 @@ processes use the same SQLite database.
 | `/v1beta/models` (Google's format), `/v1/api/chat` (Ollama's), `/v1/messages/count_tokens`, `/v1/models/info`, `OPTIONS` | `src/app/api/v1`, `v1beta` | done |
 | `/v1/embeddings`, `/v1/systemone`, `/v1/images/generations`, `/v1/audio/speech`, `/v1/audio/transcriptions`, `/v1/search`, `/v1/web/fetch`, `/v1/videos/*` | `src/sse/handlers`, `open-sse/handlers` | done |
 | Server, proxy to Node, live usage, console log, circuit breakers | `src/app/api`, `custom-server.js` | done |
-| `/v1/audio/voices` | `src/app/api/v1` | on Node: it asks the dashboard API |
+| `/v1/audio/voices` and the voice lists of the dashboard | `src/app/api/v1`, `src/app/api/media-providers` | done, without those of Edge and Google |
 | Dashboard API, what only needs the database: keys, models, combos, settings, backups, usage, prices, proxies, the user's own servers, accounts | `src/app/api` | done |
 | Signing in with a password or with OpenID Connect, the wait after failed attempts, changing the password | `src/app/api/auth`, `src/lib/auth` | done |
 | Renewing the tokens of accounts somebody signed in to, before they end and after a refusal | `src/sse/services/tokenRefresh.js`, `open-sse/services` | done for the providers served here |
 | Signing in to accounts: xAI, GitLab, Cline, Kimchi, Kimi, Kilo Code, Nous, Muse, and pasted tokens of GitLab and Zed | `src/app/api/oauth`, `src/lib/oauth` | done |
-| Dashboard API, the rest | `src/app/api` | on Node, see below |
+| Trying out accounts, keys and models, circuit breakers, model lists of providers | `src/app/api/providers`, `src/app/api/models` | done for the providers served here |
+| Relays put on Vercel, Cloudflare, Deno and Netlify, free proxies, public tables | `src/app/api/proxy-pools`, `src/app/api/pricing`, … | done |
+| Quotas of accounts, resetting Codex limits | `src/app/api/usage`, `open-sse/services/usage` | done for the providers served here |
+| The translator page | `src/app/api/translator` | done |
+| Settings of command line tools (24 of them) | `src/app/api/cli-tools` | done, without the interception for Antigravity |
+| Headroom: status, start, stop, extras, its own pages; MCP | `src/app/api/headroom`, `src/app/api/mcp` | done, on Windows start and stop are on Node |
+| Dashboard API, the rest: tunnels, pxpipe, updates and shutdown, interception (MITM) | `src/app/api` | on Node |
 | Dashboard pages | `src/app` | stays React, served by Node |
 
 ## How it runs
@@ -111,10 +117,11 @@ processes on one database need. Without them nothing changes in Node.
 - bodies that make the JS code stumble (`null`, a number for a list), because its
   error texts name variables of the minified build;
 - recordings and videos of more than 100 MB or of unknown size;
-- of the dashboard's calls: everything that asks a provider
-  (tests, model lists, quotas), signing in to the providers that stay on Node
-  and to GLM, which goes by the name of ZCode, or touches the machine (tunnels,
-  CLI tools, MCP, Headroom, updates, the keyring in which Zed keeps its login).
+- of the dashboard's calls: tests, model lists, quotas and sign-ins of the
+  providers that stay on Node, and of GLM, which goes by the name of ZCode;
+  tunnels, interception, pxpipe, updates, shutdown, the keyring in which Zed
+  keeps its login; settings files of command line tools that are broken, hold
+  something unusual or cannot be written.
   `route` in `crates/gateway/src/api/mod.rs` names the ones answered here;
   anything unusual in one of them goes to Node as it came.
 
@@ -149,6 +156,22 @@ Towards clients:
 - When a stream ends before its start, or its client leaves, the "running"
   counter goes down at once. Node leaves that to a timer of a minute.
 - An offer to switch to HTTP/2 without TLS is answered over HTTP/1.1.
+- `/v1/audio/voices` works when the dashboard asks for a login; Node asks its own
+  dashboard API without one.
+- An account whose test renews its token keeps the new one even if the account
+  then does not work; Node throws it away. With Cline, Node also renews a second
+  time with the old token and answers 500 when a connection breaks.
+- The model test of the user's own servers works when a login is required; Node
+  asks its own route without one and finds "No models configured".
+- Names of language variants are shown as their code.
+- The translator page shows the request the gateway itself would send. Bedrock,
+  Vertex, Devin and the providers of Node are shown by Node.
+- Kilo's settings in VS Code are left alone when they cannot be understood
+  (comments); Node writes over them. The key database of Oh My Pi is always
+  written; Node needs `better-sqlite3` for it. `devin --version` gets 30 s.
+- Headroom is not sent `x-9r-*`, among them a secret of Node, nor `x-forwarded-*`.
+  Looking for Python and pip does not hold up other requests.
+- What changes something is finished when the client leaves.
 - Dashboard answers that hold data of both processes (live usage, console log,
   circuit breakers) are not compressed.
 - Input that no client sends, such as `messages: "x"`, can give another error
@@ -174,6 +197,12 @@ Towards providers:
   role's session is called `vansrouter-<time>` unless the profile names it, and a
   `credential_process` sees the environment of the gateway, without what only the
   `.env` files hold.
+- Speech recordings for the test of a model arrive as a form; Node sends the text
+  `[object FormData]`, and probably does so for relays on Cloudflare too.
+- The question for the newest version goes through the proxy of the environment.
+- A renewal for Cline, ClinePass or Kimi is shared for 10 s by all that hold the
+  same token.
+- Text that begins with `-` gets a space before it is given to `say`.
 - The gateway introduces itself as `VansRouter/<version>` where Node sent `node`,
   and leaves out `accept-language`, `sec-fetch-mode`, `pragma` and
   `cache-control`, which Node's `fetch` adds. Zed gets `content-type` once.
@@ -225,7 +254,7 @@ REC_OUT=/tmp/rec npx vitest run --config rust/parity/record.vitest.config.mjs   
 # 2. database: the same random operations on two copies
 ./parity/scenario.sh 800 1 2 3
 
-# 3. whole requests: about 6,100 against a made-up provider, first to Node, then to
+# 3. whole requests: about 8,400 against a made-up provider, first to Node, then to
 #    the gateway; compares answers, provider calls, accounts, usage, records, log
 ./parity/e2e.sh ../.next/standalone "" 24
 #    or some of them, with another program than the release build

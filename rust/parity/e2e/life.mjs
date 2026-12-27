@@ -8,6 +8,7 @@ import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { promisify } from "node:util";
 import { HOSTS } from "./cases.mjs";
+import { session } from "./dashboard.mjs";
 import { startMock } from "./mock.mjs";
 import { api, arg, call, start, wait } from "./servers.mjs";
 
@@ -155,8 +156,8 @@ process.kill(old, "SIGKILL");
 await until(() => !alive(old));
 r = await call(23910, chat(false));
 check("chats go on while Node is down", r.status === 200, r);
-r = await call(23910, { method: "GET", path: "/api/health", headers: {} });
-check("the dashboard waits for Node to come back", r.status === 200 && child(rust.pid) !== old, r);
+r = await call(23910, { method: "GET", path: "/api/tunnel/status", headers: { cookie: `auth_token=${session()}` } });
+check("what Node answers waits for Node to come back", r.status === 200 && child(rust.pid) !== old, r);
 
 // ── the end ─────────────────────────────────────────────────────────────────
 const second = child(rust.pid);
