@@ -7,7 +7,7 @@ use std::sync::atomic::Ordering;
 use std::sync::Arc;
 use vr_core::js::{self, *};
 use vr_core::tables::{self as t, *};
-use vr_engine::{error, fallback, guard, nonstream, stream, usage};
+use vr_engine::{catalog, error, fallback, guard, nonstream, stream, usage};
 use vr_translate::{claude, commandcode as cc, concerns as c, gemini as g, ollama as ol, openai_claude as oc, responses as r, rtk, session, thinking};
 
 pub type Call = fn(&mut Args) -> Value;
@@ -521,6 +521,8 @@ pub static TABLE: &[(&str, Call)] = &[
     ("utils/streamHelpers.js#buildStreamErrorBytes", |a| stream::error_frame(a.n(0) as u16, a.s(1), a.s(2)).into()),
     ("utils/responsesStreamHelpers.js#isOpenAIResponsesTerminalEvent", |a| b(stream::is_terminal_event(a.opt(0).and_then(Value::as_str), a.v(1)))),
     ("utils/responsesStreamHelpers.js#formatIncompleteOpenAIResponsesStreamFailure", |_| stream::incomplete_responses_failure().into()),
+    ("src/lib/modelCatalog/sync.js#build", |a| catalog::build(a.v(0), a.v(1).arr(), vr_core::tables::CATALOG_ENTRIES.g("names"))),
+    ("src/lib/modelCatalog/sync.js#slim", |a| catalog::slim(a.v(0))),
     // tables
     ("providers/capabilities.js#getCapabilitiesForModel", |a| t::capabilities(a.s(0), a.s(1))),
     ("providers/capabilities.js#isGemini4Model", |a| b(is_gemini4_model(a.s(0)))),

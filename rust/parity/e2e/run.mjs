@@ -84,6 +84,8 @@ function store(db, settings) {
 
 // ── one side ────────────────────────────────────────────────────────────────
 
+/** What the check of who may come in says; the gateway says it for Node. */
+const REFUSAL = /^\{"error":"(Unauthorized|Local only: CLI token required|API key required for remote API access)"\}$/;
 const NOISE = /^\[Gateway\]|▲ Next|^- (Local|Network)|✓ (Ready|Starting)|^\[DB\]|ModelCatalog|modelCatalog|models\.dev|InitApp|\[ProxyFetch\] Proxy failed, falling back to direct|^\s*$/;
 async function play(side, port) {
   const mark = { VANSROUTER_NODE_ARGS: JSON.stringify(["--import", new URL("mark.mjs", import.meta.url).href]) };
@@ -93,7 +95,8 @@ async function play(side, port) {
   db.exec("PRAGMA busy_timeout=5000");
   const results = new Map();
   let last = JSON.stringify(BASE);
-  await wait(300);
+  // Both tidy up all accounts three seconds after their start.
+  await wait(3500);
   for (const c of chosen) {
     clean(db);
     insert(db, c.rows);
@@ -123,10 +126,12 @@ async function play(side, port) {
       if (made) jar.set(`id ${[...jar.keys()].filter((k) => k.startsWith("id ")).length}`, made);
       const by = answer.headers?.["x-answered-by"] || "gateway";
       // Only the gateway's side says who answered, and only these cases tell who should.
-      if (c.name.startsWith("dashboard/")) Object.assign(answer, { by: step.any ? "any" : side === "node" ? (step.node ? "node" : "gateway") : by, at: Date.now() });
+      if (c.name.startsWith("dashboard/")) Object.assign(answer, { by: step.any ? "any" : side === "node" ? (step.node && !REFUSAL.test(answer.body) ? "node" : "gateway") : by, at: Date.now() });
+      // Those of earlier cases are listed as well.
+      if (step.path === "/api/providers/circuit-breakers" && step.method === "GET" && answer.status === 200) answer.body = JSON.stringify({ statuses: JSON.parse(answer.body).statuses.filter((b) => b.state !== "CLOSED" || b.failureCount) });
       answers.push(answer);
       if (c.files) {
-        answer.body = answer.body.replaceAll(s.dir, "<home>").replace(/"(pid|managedPid)":\d+/, '"$1":<pid>');
+        answer.body = answer.body.replaceAll(s.dir, "<home>").replace(/"(pid|managedPid)":\d+/, '"$1":<pid>').replace(/"logs":\[.*?\],"pm2/, '"logs":[],"pm2');
         homes.push(tools.found(s.dir));
       }
       // Accounts of one millisecond have no order.

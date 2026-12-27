@@ -10,7 +10,7 @@ use std::process::Stdio;
 use std::sync::Arc;
 use std::time::Duration;
 use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
-use tokio::process::{Child, ChildStdin, Command};
+use tokio::process::{Child, ChildStdin};
 use tokio::sync::mpsc;
 use vr_core::js::{self, J, JMut, Value};
 use vr_core::obj;
@@ -174,7 +174,7 @@ impl Talk {
         #[cfg(unix)]
         std::os::unix::fs::DirBuilderExt::mode(&mut folder, 0o700);
         folder.create(&self.dir).map_err(|e| format!("Devin CLI spawn error: {e}"))?;
-        let mut command = Command::new(bin);
+        let mut command = crate::node::command(bin);
         command.args(["acp", "--agent-type", "summarizer"]).current_dir(&self.dir).env_clear();
         command.envs(SEEN.iter().filter_map(|name| Some((name, js::env(name)?))));
         command.stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped()).kill_on_drop(true);

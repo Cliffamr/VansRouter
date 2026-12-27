@@ -1950,6 +1950,7 @@ dependencies = [
  "chrono",
  "crc32fast",
  "futures-util",
+ "http-body",
  "hyper-util",
  "mimalloc",
  "reqwest",

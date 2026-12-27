@@ -106,8 +106,6 @@ const BETTER = [
 /** Node sends the text "[object FormData]" to Cloudflare in place of the form:
  *  the `FormData` of Next is unknown to its `fetch`. */
 const FORMLESS = (c) => c.body === "[object FormData]";
-/** A minute after its start Node looks for news in the public model catalogue. */
-const CATALOGUE = (c) => c.host === "models.dev" && c.headers.accept === "application/json";
 /** Two parts of Node ask xAI once each where to go, whoever needs it first. */
 const DIRECTIONS = (c) => c.host === "auth.x.ai" && c.url === "/.well-known/openid-configuration";
 /** Combo members the gateway asks Node for arrive there as requests of their own,
@@ -163,10 +161,14 @@ function view(r, name) {
   const pick = (h, keys) => Object.fromEntries(keys.filter((k) => h[k] !== undefined).map((k) => [k, h[k]]));
   const cookies = (a) => (a.headers["set-cookie"] ? { location: a.headers.location && known(a.headers.location, a.headers["set-cookie"]), "set-cookie": a.headers["set-cookie"].map((c) => tidy(c, a.at)).sort() } : {});
   // Node tells Headroom what it notes for itself, a secret among it.
-  const isOurs = (k) => /^dashboard\/headroom\//.test(name) && /^x-(9r|forwarded)-/.test(k);
+  const isOurs = (k) => /^dashboard\/(headroom|aside)\//.test(name) && /^x-(9r|forwarded)-/.test(k);
   const drop = (h) => Object.fromEntries(Object.entries(h).filter(([k]) => !CALL_NOISE.includes(k) && !isOurs(k)).sort());
+  // Next writes this one twice.
+  const all = (h) => Object.fromEntries(Object.entries(h).filter(([k]) => !["date", "connection", "keep-alive", "transfer-encoding", "content-length", "x-answered-by"].includes(k)).map(([k, v]) => [k, v === "1, 1" ? "1" : v]).sort());
+  // Node builds pages for new names when they are asked for, with keys made of chance.
+  if (/^dashboard\/pages\/name\//.test(name)) r = { ...r, answers: r.answers.map((a) => ({ ...a, headers: { ...a.headers, ...(a.headers["x-nextjs-cache"] ? { "x-nextjs-cache": "HIT" } : {}) }, body: a.body.replace(/"[\w-]{21}([vm])"/g, '"<key>$1"') })) };
   return {
-    answers: r.answers.map((a) => ({ status: a.status, how: a.how, headers: { ...pick(a.headers, SAME_HEADERS), ...length(a.headers), ...cookies(a) }, body: settle(a.at ? unclocked(a) : a.body).split("\n") })),
+    answers: r.answers.map((a) => ({ status: a.status, how: a.how, headers: { ...(/^dashboard\/pages\//.test(name) ? all(a.headers) : pick(a.headers, SAME_HEADERS)), ...length(a.headers), ...cookies(a) }, body: settle(a.at ? unclocked(a) : a.body).split("\n") })),
     ...(r.answers.some((a) => a.by) ? { by: r.answers.map((a) => a.by) } : {}),
     calls: r.calls.map((c) => ({ ...c, headers: drop(c.headers) })),
     accounts: r.accounts,
@@ -181,7 +183,6 @@ function view(r, name) {
 export function differences(name, node, rust) {
   if (node.calls.some(FORMLESS)) rust = { ...rust, calls: rust.calls.map((c, i) => (node.calls[i] && FORMLESS(node.calls[i]) && /^multipart/.test(c.headers["content-type"]) ? { ...c, body: node.calls[i].body, headers: { ...c.headers, "content-type": node.calls[i].headers["content-type"] } } : c)) };
   // Left out first: what follows compares the calls one by one.
-  [node, rust] = [node, rust].map((r) => ({ ...r, calls: r.calls.filter((c) => !CATALOGUE(c)) }));
   [node, rust] = honest(node, rust);
   const [a, b] = [view(node, name), view(rust, name)];
   const kinds = BETTER.find(([cases, good]) => cases.test(name) && good(rust))?.[2] || Object.keys(a);

@@ -67,6 +67,27 @@ fn upsert(c: &Conn, conn: &Value) -> Result<()> {
     Ok(())
 }
 
+/// `cleanupProviderConnections()`: takes away fields that hold nothing.
+pub fn tidy(db: &Db) -> Result<()> {
+    const FIELDS: [&str; 18] = [
+        "displayName", "email", "globalPriority", "defaultModel", "accessToken", "refreshToken", "expiresAt", "tokenType", "scope",
+        "projectId", "apiKey", "testStatus", "lastTested", "lastError", "lastErrorAt", "rateLimitedUntil", "expiresIn", "consecutiveUseCount",
+    ];
+    db.write(|c| {
+        for row in c.all("SELECT * FROM providerConnections", &[])? {
+            let mut conn = from_row(&row);
+            // Columns without a value stay as they are.
+            let (is_empty, more) = (|v: &Value| v.as_object().is_some_and(|o| o.is_empty()), "providerSpecificData");
+            let gone: Vec<&str> = FIELDS.into_iter().filter(|f| !COLUMNS.contains(f) && conn.opt(f).is_some_and(Value::is_null)).chain(is_empty(conn.g(more)).then_some(more)).collect();
+            if !gone.is_empty() {
+                gone.iter().for_each(|f| drop(conn.del(f)));
+                upsert(c, &conn)?;
+            }
+        }
+        Ok(())
+    })
+}
+
 fn priority(c: &Value, missing: f64) -> f64 {
     c.g("priority").num().filter(|p| *p != 0.0).unwrap_or(missing)
 }

@@ -249,13 +249,19 @@ http.createServer = (...args) => {
 };
 
 // Next reads .env files beside the build. The gateway needs these settings too,
-// above all DATA_DIR, and gets them before the port opens.
+// above all DATA_DIR.
+function readEnvFiles(dir) {
+  const { createRequire } = require("module");
+  const next = createRequire(path.join(dir, "server.js")).resolve("next");
+  return createRequire(next)("@next/env").loadEnvConfig(dir, false).parsedEnv || {};
+}
+
+// For a gateway that did not get them when it was started. It reads them before
+// the port opens.
 function reportEnvFiles() {
   let found = {};
   try {
-    const { createRequire } = require("module");
-    const next = createRequire(path.join(process.cwd(), "server.js")).resolve("next");
-    found = createRequire(next)("@next/env").loadEnvConfig(process.cwd(), false).parsedEnv || {};
+    found = readEnvFiles(process.cwd());
   } catch (error) {
     console.error(`[Server] .env files could not be read for the gateway: ${error.message}`);
   }
@@ -285,9 +291,18 @@ function findGateway() {
 
 function startGateway(program) {
   const isCheckout = fs.existsSync(path.join(__dirname, "next.config.mjs"));
+  const own = { ...process.env }; // reading .env files adds to it
+  let envFiles;
+  try {
+    // Where Next looks: beside a standalone build, or in the current folder.
+    envFiles = JSON.stringify(readEnvFiles(fs.existsSync(path.join(__dirname, "server.js")) ? __dirname : process.cwd()));
+  } catch {
+    // The gateway asks Node, which says what is wrong.
+  }
   const env = {
-    ...process.env,
-    PORT: process.env.PORT || (isCheckout ? "3003" : "3000"), // as server.js would choose
+    ...own,
+    ...(envFiles && { VANSROUTER_ENV_FILES: envFiles }),
+    PORT: own.PORT || (isCheckout ? "3003" : "3000"), // as server.js would choose
     VANSROUTER_NODE: process.execPath,
     VANSROUTER_NODE_ARGS: JSON.stringify(process.execArgv),
     VANSROUTER_NODE_SERVER: __filename,

@@ -3,7 +3,7 @@
 `rust/` is a port of the VansRouter gateway. The Rust server listens on the main
 port, answers what has been ported itself and passes every other request to the
 Node server unchanged, so all features keep working while the port grows. Both
-processes use the same SQLite database.
+processes use the same SQLite database. Node only runs while something needs it.
 
 ## Rules
 
@@ -42,8 +42,10 @@ processes use the same SQLite database.
 | The translator page | `src/app/api/translator` | done |
 | Settings of command line tools (24 of them) | `src/app/api/cli-tools` | done, without the interception for Antigravity |
 | Headroom: status, start, stop, extras, its own pages; MCP | `src/app/api/headroom`, `src/app/api/mcp` | done, on Windows start and stop are on Node |
-| Dashboard API, the rest: tunnels, pxpipe, updates and shutdown, interception (MITM) | `src/app/api` | on Node |
-| Dashboard pages | `src/app` | stays React, served by Node |
+| Who may come in, and the refusals | `src/dashboardGuard.js` | done |
+| The daily look at models.dev, tidying up accounts, new quotas of Kimchi | `src/lib/modelCatalog`, `src/instrumentation.js`, `src/shared/services/initializeApp.js` | done |
+| Dashboard API, the rest: tunnels, pxpipe, updates and shutdown, interception (MITM) | `src/app/api` | on Node; the state of tunnels and pxpipe is answered here while they are off |
+| Dashboard pages and their files | `src/app` | still React, built once by Next and served by the gateway |
 
 ## How it runs
 
@@ -60,8 +62,9 @@ loopback port. Without the program, or with `VANSROUTER_GATEWAY=0`, Node answers
 alone as it always did. The Docker image contains the gateway; the npm package
 `vansrouter` (`cli/`) does not, it is one package for every platform.
 
-Node keeps migrating the database; the gateway answers by itself once Node is up
-and the schema version is the one it knows, and passes everything on until then.
+Node keeps making and migrating the database. When there is one of the schema
+version the gateway knows, and it is whole, the gateway answers at once and Node
+is not started. Otherwise Node starts first and gets everything until then.
 What the gateway changes there Node sees at once, except what it remembers for a
 while: prices (5 s), names of accounts and models allowed to a key (30 s).
 
@@ -71,6 +74,20 @@ while: prices (5 s), names of accounts and models allowed to a key (30 s).
 | `PORT`, `--port`, `HOSTNAME` | as for Node |
 | `VANSROUTER_NODE_SERVER`, `VANSROUTER_NODE`, `VANSROUTER_NODE_ARGS` | what the gateway starts behind it; set by `custom-server.js`. Without them: the `custom-server.js` next to the program or in the current folder, with `node` |
 | `VANSROUTER_NODE_PROVIDERS` | providers left to Node, names with commas between them; `codex` when it is not set, empty for none |
+| `VANSROUTER_NODE_IDLE` | minutes without a request after which Node ends, 15 when it is not set; `0`: Node always runs |
+| `VANSROUTER_ENV_FILES` | what the `.env` files say, as JSON; set by `custom-server.js`. Without it the gateway starts Node first, to learn it from there |
+
+### Node, when it is needed
+
+Node starts with the first request that has to go there, which waits for it (about
+a second on a fast machine) and for the work of a start (`/api/init`: the saved
+outbound proxy, tunnels), and ends after a quarter of an hour without one. It
+runs all the time while a setting gives it work that no request shows: a tunnel,
+Tailscale, the interception, pxpipe, or pings that start a quota
+(`Server::needs_node`). The dashboard does not wake it, apart from the page of the
+interception, whose state only Node knows. What both know a part of, such as the
+requests under way, is put together while Node runs; asking for it neither starts
+Node nor keeps it running. `LOG_LEVEL=DEBUG` names every request that goes there.
 
 The gateway sets `VANSROUTER_FRONT_TOKEN` and `VANSROUTER_SHARED_DB=1` for its
 Node process. The token lets Node trust the client address the gateway reports,
@@ -80,14 +97,29 @@ processes on one database need. Without them nothing changes in Node.
 
 - What both print goes to one log. A terminal or pipe that nobody reads holds up
   neither of them.
-- If Node crashes it is started again after 1 s (up to 30 s if it keeps
-  crashing); chats go on meanwhile. If it ends with code 0 (shutdown or update
-  from the dashboard), the gateway ends too.
+- If Node crashes it is started again, not before 1 s (up to 30 s if it keeps
+  crashing); chats go on meanwhile, also when it does not start at all. If it
+  ends with code 0 (shutdown or update from the dashboard), the gateway ends too.
 - SIGTERM or SIGINT ends Node first, then writes what is left and ends.
-
 - What the gateway writes and Node keeps in its memory too, it tells Node:
   `POST /api/gateway/changed`, with the token of the command line tools. Node then
   applies the outbound proxy, starts rotations anew and forgets its model list.
+
+### The dashboard's pages
+
+They stay React. `npm run build` makes each of them once, as a file, and the
+gateway sends that file (`crates/gateway/src/pages.rs`), with the headers, the
+redirects and the access rules Next and `dashboardGuard.js` apply. No page may
+therefore read the database or cookies while it is made; what it shows it asks
+the API for. `tests/unit/dashboard-built-pages.test.js` watches over that.
+
+Pages with a name that only the user's database knows, such as
+`/dashboard/providers/openai-compatible-chat-1b2c…`, are built once with
+`__any__` in place of the name, by `generateStaticParams` in the layouts beside
+them; the gateway puts the real name there. Names with other characters than
+`a-z`, `0-9` and `-` go to Node, as do the few addresses that belong to Next
+itself (`/_next/image`, `/_next/data`), requests for a part of a file, and
+everything when there is no build beside `custom-server.js`.
 
 ### What goes to Node
 
@@ -111,7 +143,8 @@ processes on one database need. Without them nothing changes in Node.
 - everything when no native SQLite driver works and Node falls back to `sql.js`,
   which keeps the database in its memory;
 - everything while request logging to files or pxpipe is on;
-- requests the access check refuses, so that the refusal is always Node's own;
+- requests from elsewhere to an address written in an unusual way (`//`, `..`),
+  and those with an odd token that was made with our own secret and has not ended;
 - `/responses` and `/systemone` without `/v1`, which no access check covers, and
   `HEAD`;
 - bodies that make the JS code stumble (`null`, a number for a list), because its
@@ -119,11 +152,16 @@ processes on one database need. Without them nothing changes in Node.
 - recordings and videos of more than 100 MB or of unknown size;
 - of the dashboard's calls: tests, model lists, quotas and sign-ins of the
   providers that stay on Node, and of GLM, which goes by the name of ZCode;
-  tunnels, interception, pxpipe, updates, shutdown, the keyring in which Zed
+  tunnels, interception and pxpipe while they are on, updates, the keyring in which Zed
   keeps its login; settings files of command line tools that are broken, hold
   something unusual or cannot be written.
   `route` in `crates/gateway/src/api/mod.rs` names the ones answered here;
   anything unusual in one of them goes to Node as it came.
+
+Three of these are left there for a reason. Tunnels and Tailscale open this
+machine to the internet, the latter with an administrator's rights, and could not
+be tried out where this port was made. pxpipe is a JavaScript library that runs
+inside Node. An update replaces the npm package, which holds no gateway.
 
 Besides chat, these stay there as well: speech with `edge-tts`, `google-tts`
 (unofficial addresses, asked as a browser would) and `local-device`; speech with
@@ -172,6 +210,8 @@ Towards clients:
 - Headroom is not sent `x-9r-*`, among them a secret of Node, nor `x-forwarded-*`.
   Looking for Python and pip does not hold up other requests.
 - What changes something is finished when the client leaves.
+- A part of a page that is loaded ahead for a name that does not exist comes with
+  the status 200 at once. Node says 404 the first time and 200 from then on.
 - Dashboard answers that hold data of both processes (live usage, console log,
   circuit breakers) are not compressed.
 - Input that no client sends, such as `messages: "x"`, can give another error
@@ -254,15 +294,21 @@ REC_OUT=/tmp/rec npx vitest run --config rust/parity/record.vitest.config.mjs   
 # 2. database: the same random operations on two copies
 ./parity/scenario.sh 800 1 2 3
 
-# 3. whole requests: about 8,400 against a made-up provider, first to Node, then to
+# 3. whole requests: about 8,600 against a made-up provider, first to Node, then to
 #    the gateway; compares answers, provider calls, accounts, usage, records, log
 ./parity/e2e.sh ../.next/standalone "" 24
 #    or some of them, with another program than the release build
 GATEWAY=target/debug/vansrouter ./parity/e2e.sh ../.next/standalone '^search/' 12
+#    the same with a Node that sleeps after every request
+VANSROUTER_NODE_IDLE=0.01 ./parity/e2e.sh ../.next/standalone '^dashboard/' 12
 #    texts of JSON errors, which end up in some answers
 node parity/json.mjs > /tmp/json.jsonl && target/release/replay /tmp/json.jsonl
-#    starting, stopping, crashes, clients that leave, dashboard answers
+#    starting, stopping, crashes, clients that leave, a Node that sleeps
 node parity/e2e/life.mjs --node ../.next/standalone --gateway target/release/vansrouter --work /tmp/life
+#    what somebody sees in a browser on every page (needs Playwright)
+node parity/e2e/browser.mjs --node ../.next/standalone --work /tmp/seen/node
+node parity/e2e/browser.mjs --node ../.next/standalone --gateway target/release/vansrouter --work /tmp/seen/rust --port 23960
+node parity/e2e/browser.mjs --compare /tmp/seen/node/seen.json /tmp/seen/rust/seen.json
 ```
 
 `parity/golden.mjs` runs the JS side under a fixed clock and fixed randomness,

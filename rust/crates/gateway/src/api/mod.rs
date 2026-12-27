@@ -9,6 +9,7 @@ mod checks;
 mod headroom;
 mod keys;
 mod lists;
+mod live;
 pub mod login;
 mod nodes;
 pub mod oauth;
@@ -16,6 +17,7 @@ mod offers;
 mod oidc;
 mod pools;
 mod prices;
+mod pxpipe;
 mod quotas;
 mod probe;
 mod relays;
@@ -26,7 +28,7 @@ mod translator;
 pub mod voices;
 mod usage;
 
-use crate::{auth, guard};
+use crate::auth;
 use crate::reply::Reply;
 use crate::state::{blocking, App};
 use axum::body::Body;
@@ -88,23 +90,6 @@ impl Ask<'_> {
     }
 }
 
-/// Whether the client may make this call at all (`dashboardGuard.js`). Who is
-/// refused here goes to Node, which checks again, writes the log line and answers.
-fn may_come_in(app: &App, method: &str, path: &str, headers: &HeaderMap) -> bool {
-    match path {
-        "/api/settings/require-login" | "/api/auth/login" | "/api/auth/logout" | "/api/auth/status" => true,
-        "/api/health" | "/api/ready" | "/api/init" | "/api/locale" | "/api/version" => true,
-        "/api/shutdown" => guard::is_own_tool(app, headers) || guard::session(app, headers).is_some(),
-        p if p.starts_with("/api/auth/oidc/") => true,
-        "/api/auth/reset-password" | "/api/cli-tools/cowork-settings" => guard::may_change_machine(app, headers),
-        "/api/headroom/start" | "/api/headroom/stop" => guard::may_change_machine(app, headers),
-        p if p.starts_with("/api/mcp/") => guard::may_change_machine(app, headers),
-        "/api/settings/database" => guard::is_own_tool(app, headers) || guard::session(app, headers).is_some(),
-        "/api/settings" if method == "PATCH" && guard::may_change_password(app, headers) => true,
-        _ => guard::may_use_dashboard(app, headers),
-    }
-}
-
 /// What answers a call, and the record its path names. `None`: Node does.
 fn route(method: &str, path: &str) -> Option<(Handler, String)> {
     let parts: Vec<&str> = path.strip_prefix("/api/")?.split('/').collect();
@@ -117,6 +102,8 @@ fn route(method: &str, path: &str) -> Option<(Handler, String)> {
         ("GET", ["init"]) => (small::init, ""),
         ("POST", ["shutdown"]) => (small::shutdown, ""),
         ("POST", ["locale"]) => (small::locale, ""),
+        ("GET", ["pxpipe", "stats"]) => (pxpipe::stats, ""),
+        ("GET", ["pxpipe", "logs"]) => (pxpipe::logs, ""),
         ("GET", ["translator", "load"]) => (small::load, ""),
         ("POST", ["translator", "save"]) => (small::save, ""),
 
@@ -224,6 +211,17 @@ fn later(method: &str, path: &str) -> Option<(Later, String)> {
         ("GET", "auth/oidc/callback") => |a| Box::pin(oidc::callback(a)),
         ("POST", "auth/oidc/test") => |a| Box::pin(oidc::test(a)),
         ("GET", "version") => |a| Box::pin(small::version(a)),
+        ("GET", "usage/stream") => |a| Box::pin(live::usage(a)),
+        ("GET", "usage/stats") => |a| Box::pin(live::totals(a)),
+        ("GET", "providers/circuit-breakers") => |a| Box::pin(live::breakers(a)),
+        ("GET", "translator/console-logs") => |a| Box::pin(live::log_lines(a)),
+        ("DELETE", "translator/console-logs") => |a| Box::pin(live::forget_log(a)),
+        ("GET", "translator/console-logs/stream") => |a| Box::pin(live::log(a)),
+        ("GET", "models/catalog-sync") => |a| Box::pin(live::catalog(a)),
+        ("POST", "models/catalog-sync") => |a| Box::pin(live::fetch_catalog(a)),
+        ("GET", "tunnel/status") => |a| Box::pin(live::tunnels(a)),
+        ("GET", "pxpipe/status") => |a| Box::pin(pxpipe::status(a)),
+        ("GET" | "POST", "pxpipe/health") => |a| Box::pin(pxpipe::health(a)),
         ("GET", "headroom/status") => |a| Box::pin(headroom::status(a)),
         ("POST", "headroom/start") => |a| Box::pin(headroom::start(a)),
         ("POST", "headroom/stop") => |a| Box::pin(headroom::stop(a)),
@@ -259,6 +257,7 @@ fn later(method: &str, path: &str) -> Option<(Later, String)> {
                 ("POST", ["usage", id, "codex-reset-credits"]) => (id, |a| Box::pin(quotas::reset(a))),
                 ("POST", ["usage", id, "claude-reset"]) => (id, |a| Box::pin(quotas::claude_reset(a))),
                 ("POST", ["proxy-pools", id, "test"]) => (id, |a| Box::pin(relays::test(a))),
+                ("POST", ["providers", "circuit-breakers", name, "reset"]) => (name, |a| Box::pin(live::reset_breaker(a))),
                 ("POST", ["providers", id, "test"]) => (id, |a| Box::pin(checks::one(a))),
                 ("GET", ["providers", id, "models"]) => (id, |a| Box::pin(offers::of_account(a))),
                 ("POST", ["providers", id, "test-models"]) => (id, |a| Box::pin(offers::try_all(a))),
@@ -279,8 +278,9 @@ fn later(method: &str, path: &str) -> Option<(Later, String)> {
 fn takes_anything(method: &str, path: &str) -> bool {
     let ends = |all: &[&str]| all.iter().any(|end| path.ends_with(end));
     match path.strip_prefix("/api/").and_then(|p| p.split('/').next()) {
-        Some("auth" | "oauth" | "locale" | "shutdown" | "headroom" | "mcp") => true,
-        Some("providers") => ends(&["/test", "/test-models", "/overrides"]),
+        Some("auth" | "oauth" | "locale" | "shutdown" | "headroom" | "mcp" | "pxpipe") => true,
+        Some("models") => path == "/api/models/catalog-sync",
+        Some("providers") => ends(&["/test", "/test-models", "/overrides", "/reset"]),
         Some("proxy-pools") => ends(&["/test", "/import-public", "/clear", "/clear-all"]),
         Some("usage") => ends(&["-reset", "/codex-reset-credits"]),
         Some("combos") => path == "/api/combos/presets",
@@ -310,9 +310,6 @@ pub async fn answer(app: &Arc<App>, request: Request) -> Result<Response, Reques
     let (method, path) = (request.method().as_str(), request.uri().path());
     let found = later(method, path).map(|(h, id)| (Work::Later(h), id)).or_else(|| route(method, path).map(|(h, id)| (Work::Now(h), id)));
     let Some((work, id)) = found else { return Err(request) };
-    if !blocking(|| may_come_in(app, method, path, request.headers())) {
-        return Err(request);
-    }
     let query = request.uri().query().unwrap_or_default();
     let query = url::form_urlencoded::parse(query.as_bytes()).map(|(k, v)| (k.into_owned(), v.into_owned())).collect();
     let mut ask = Ask { app, id, query, headers: request.headers().clone(), body: Value::Null, sent: Ok(Value::Null), open: vec![], news: Mutex::default() };

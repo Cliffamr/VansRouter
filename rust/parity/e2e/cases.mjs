@@ -6,6 +6,8 @@ import { small, PLACES as ELSEWHERE } from "./small.mjs";
 import { plans, PLACES as PLANS } from "./plans.mjs";
 import { voices, PLACES as VOICES } from "./voices.mjs";
 import { tools, PLACES as SHOPS } from "./tools.mjs";
+import { pages } from "./pages.mjs";
+import { aside } from "./aside.mjs";
 import { headroom, PLACES as SHORT } from "./headroom.mjs";
 import { translator } from "./translator.mjs";
 import { MODELS as DEVIN } from "./devin.mjs";
@@ -897,6 +899,8 @@ small({ add, account, combo, get, post, FAR, REGISTRY, session, CLI });
 plans({ add, account, get, post, later, FAR });
 voices({ add, account, get, post, session, FAR });
 headroom({ add, get, post, FAR, session, CLI });
+aside({ add, builtin, get, post, FAR, session, CLI });
+pages({ add, get, session, CLI });
 tools({ add, account, key, get, post, FAR, REGISTRY, session, CLI });
 translator({ add, account, builtin, compatible, combo, post, later, FAR, BODIES, PROVIDERS, models, aliases, WEATHER });
 

@@ -1,6 +1,8 @@
 // Hand-made inputs for functions the test suite never calls directly, and line
 // based mutations for the text filters. `golden.mjs` adds them to the recorded
 // calls.
+import { readFileSync } from "node:fs";
+
 const hash = (i) => (i * 2654435761 >>> 0).toString(16).padStart(8, "0").repeat(5);
 const gitLog = (n, graph = "") => Array.from({ length: n }, (_, i) => [
   `${graph}commit ${hash(i + 1)}${i % 7 ? "" : " (HEAD -> main, origin/main)"}`, `${graph}Author: Dev ${i % 3} <dev${i % 3}@example.com>`,
@@ -25,6 +27,21 @@ const TEXTS = [
   "   Compiling a v1.0\n   Compiling b v1.0\nerror[E0308]: mismatched types\n  --> src/a.rs:1:2\n   |\n1  | let x = 1;\n   |     ^\n\nwarning: unused\n  --> src/b.rs:2:2\n   = note: x\n\n    Finished dev in 2s\n",
   "diff --git a/x.js b/x.js\n--- a/x.js\n+++ b/x.js\n@@ -1,3 +1,9 @@\n ctx\n+a\n-b\n ctx\n\\ No newline at end of file\n" + Array.from({ length: 150 }, (_, i) => `+new ${i}`).join("\n"),
 ];
+// A list the way models.dev has it, made of the models known here with other
+// limits and spellings.
+const { entries: ENTRIES, names: UPSTREAM } = JSON.parse(readFileSync(new URL("../crates/core/data/catalog.json", import.meta.url), "utf8"));
+const CATALOGS = [0, 1, 2].map((turn) => {
+  const all = {};
+  ENTRIES.forEach(({ provider, model, current }, i) => {
+    const id = (i + turn) % 3 ? UPSTREAM[provider] || provider : provider;
+    const name = [model, `Org/${model.toUpperCase()}`, `${model}:free`, `a/b/${model}:1:2`][(i + turn) % 4];
+    const input = [["text"], ["text", "image"], ["pdf", "audio"], ["video", "x", "text"], [], undefined][(i * 7 + turn) % 6];
+    const factor = [1, 1.05, 1.2, 0.5, 0, 1.1][(i * 5 + turn) % 6];
+    const limit = i % 13 ? { context: current.contextWindow * factor, output: i % 5 ? current.maxOutput * factor : undefined } : undefined;
+    ((all[id] ??= { id, name: "X", models: {} }).models)[name] = { id: name, modalities: input && { input, output: ["text"] }, limit, reasoning: [true, false, undefined][i % 3] };
+  });
+  return { ...all, fremd: { models: { "auto": { modalities: { input: ["image"] } } } }, leer: { models: {} }, ohne: {} };
+});
 const URLS = ["http://localhost:8787", "http://localhost:8787/", "https://u:p@h.example/base/?k=1&t=secret#frag", "not a url?x=1#y", "//u:p@host/a?b", "", "http://h/a/b//", "https://h.example:443/x y?z=ü"];
 const MODELS = ["deepseek-v3", "DeepSeek-R1", "deepseek/deepseek-chat", "muse-spark-1.3", "MUSE-SPARK", "gpt-5", "", "models/x"];
 const OAI = { model: "m", stream: true, max_tokens: 100, temperature: 0.5, messages: [
@@ -51,6 +68,8 @@ const TOOL_IMAGES = [
 export const extra = {
   "open-sse/rtk/filters/gitLog.js#gitLog": () => TEXTS.map((t) => [t]),
   ...Object.fromEntries(["buildOutput", "dedupLog", "find", "gitDiff", "gitStatus", "grep", "ls", "readNumbered", "searchList", "smartTruncate", "tree"].map((n) => [`open-sse/rtk/filters/${n}.js#${n}`, () => TEXTS.map((t) => [t])])),
+  "src/lib/modelCatalog/sync.js#build": () => CATALOGS.map((c) => [c, ENTRIES]),
+  "src/lib/modelCatalog/sync.js#slim": () => CATALOGS.map((c) => [c]),
   "open-sse/rtk/autodetect.js#autoDetectFilter": () => TEXTS.map((t) => [t]),
   "open-sse/rtk/index.js#compressMessages": () => TEXTS.flatMap((t) => [
     [{ messages: [{ role: "tool", content: t }, { role: "user", content: [{ type: "tool_result", content: [{ type: "text", text: t }] }] }] }, true],

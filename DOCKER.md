@@ -82,7 +82,7 @@ Add options to the quick-start command:
 
 ## Rust gateway
 
-The image runs a Rust gateway in front of the Node server. It answers model requests itself and passes the dashboard and everything else on to Node, which only it can reach. Data, port and settings stay the same. To run Node alone, as earlier images did, add:
+The image runs a Rust gateway in front of the Node server. It answers model requests and the dashboard itself and passes the rest on to Node, which only it can reach. Node starts when something needs it and ends after 15 minutes without a request; `-e VANSROUTER_NODE_IDLE=0` keeps it running. Data, port and settings stay the same. To run Node alone, as earlier images did, add:
 
 ```bash
 -e VANSROUTER_GATEWAY=0

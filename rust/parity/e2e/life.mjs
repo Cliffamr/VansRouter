@@ -4,6 +4,7 @@
 import { execFile } from "node:child_process";
 import fs from "node:fs";
 import http from "node:http";
+import net from "node:net";
 import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { promisify } from "node:util";
@@ -20,7 +21,8 @@ let failed = 0;
 const check = (name, ok, seen) => { failed += ok ? 0 : 1; console.log(`${ok ? "ok  " : "FAIL"} ${name}${ok ? "" : `: ${JSON.stringify(seen)?.slice(0, 600)}`}`); };
 const until = async (what, limit = 5000) => { for (const end = Date.now() + limit; Date.now() < end; await wait(20)) { const v = await what(); if (v) return v; } return null; };
 const alive = (pid) => { try { process.kill(pid, 0); return !/^State:\s+Z/m.test(fs.readFileSync(`/proc/${pid}/status`, "utf8")); } catch { return false; } };
-const child = (pid) => Number(fs.readFileSync(`/proc/${pid}/task/${pid}/children`, "utf8").trim().split(" ")[0]);
+/** Any of its threads can have started it. */
+const child = (pid) => Number(fs.readdirSync(`/proc/${pid}/task`).map((t) => { try { return fs.readFileSync(`/proc/${pid}/task/${t}/children`, "utf8"); } catch { return ""; } }).join(" ").trim().split(/\s+/)[0]);
 const ID = "openai-compatible-chat-00000000-0000-4000-8000-00000000000a";
 
 /** Events of a stream as they come. */
@@ -204,6 +206,7 @@ const home = path.join(work, "home");
 fs.mkdirSync(home, { recursive: true });
 rust = await start("rust", hidden, 23910, mock, { ...OWN, HOME: home, DATA_DIR: undefined, VANSROUTER_NODE_SERVER: path.join(app, "custom-server.js") });
 const db2 = provider(hidden);
+await wait(400); // the gateway looks for a new database now and then
 switchTo(db2, "ok");
 mock.reset();
 r = await call(23910, chat(false));
@@ -211,7 +214,95 @@ const by = mock.calls().find((c) => c.method === "POST")?.headers["user-agent"];
 check("both use the data folder an .env file names", r.status === 200 && /^VansRouter\//.test(by), { r, by });
 check("and nothing of the file is printed", !rust.log.some((l) => /not-for-the-log|WHERE/.test(l.line)), rust.log.filter((l) => /not-for-the-log|WHERE/.test(l.line)));
 await rust.stop();
+rust = await start("whole", hidden, 23910, mock, { ...OWN, HOME: home, DATA_DIR: undefined, VANSROUTER_NODE_SERVER: path.join(app, "custom-server.js") });
+mock.reset();
+r = await call(23910, chat(false));
+check("the same when Node has not started", r.status === 200 && !child(rust.pid) && mock.calls().length === 1, [r, child(rust.pid)]);
+check("and nothing of it is printed either", !rust.log.some((l) => /not-for-the-log|WHERE/.test(l.line)), rust.log.map((l) => l.line));
+await rust.stop();
 db2.close();
+
+// ── Node only when it is needed ─────────────────────────────────────────────
+const NAP = { ...OWN, VANSROUTER_NODE_IDLE: "0.02" };
+const NEEDS_NODE = { method: "GET", path: "/api/cli-tools/antigravity-mitm/alias", headers: { cookie: `auth_token=${session()}` } };
+rust = await start("whole", dir, 23910, mock, NAP);
+switchTo(db, "slow");
+const live = listen(23910, "/api/usage/stream");
+await until(() => live.events.length);
+r = await call(23910, chat(true));
+const seenPage = await call(23910, { method: "GET", path: "/dashboard/providers", headers: {} });
+check("chats, pages and usage need no Node", r.status === 200 && seenPage.status === 200 && (await total()).totalRequests > 0 && !child(rust.pid), [r.status, seenPage.status, child(rust.pid)]);
+check("the usage page shows the request", live.events.some(active), live.events.length);
+t = Date.now();
+r = await call(23910, NEEDS_NODE);
+const woken = child(rust.pid);
+check(`it starts when it is asked (${Date.now() - t} ms)`, r.status === 200 && woken, r);
+check("its lines are on the console", (await api(23910, "GET", "/api/translator/console-logs")).json.logs.some((l) => l.includes("Next.js")));
+check("it ends when nobody needs it", await until(() => !alive(woken), 6000), woken);
+let count = live.events.length;
+await call(23910, chat(true));
+check("the usage page goes on", await until(() => live.events.slice(count).some(active)), live.events.length - count);
+check("and Node still sleeps", !child(rust.pid), child(rust.pid));
+const several = await Promise.all(Array.from({ length: 6 }, () => call(23910, NEEDS_NODE)));
+check("requests at the same time start one", several.every((a) => a.status === 200) && rust.log.filter((l) => l.line.includes("Next.js")).length === 2, several.map((a) => a.status));
+await until(() => !child(rust.pid), 6000);
+const ping = (on) => api(23910, "PATCH", "/api/settings", { claudeAutoPing: { connections: { "tidak-ada": on } } });
+await ping(true);
+const kept2 = await until(() => child(rust.pid), 8000);
+await wait(2500);
+check("a setting that needs it keeps it running", kept2 && alive(kept2), kept2);
+await ping(false);
+check("until it is switched off", await until(() => !alive(kept2), 6000), kept2);
+live.close();
+await rust.stop();
+rust = await start("whole", dir, 23910, mock, { ...NAP, VANSROUTER_NODE_IDLE: "0" });
+check("it can always run", await until(() => child(rust.pid)) && rust.log.some((l) => l.line.includes("Next.js")), rust.log);
+await rust.stop();
+rust = await start("rust", dir, 23910, mock, { ...NAP, VANSROUTER_ENV_FILES: "{}", VANSROUTER_NODE: "/bin/false" });
+switchTo(db, "ok");
+r = await call(23910, NEEDS_NODE);
+const without = await call(23910, chat(false));
+check("a Node that does not start does not end the gateway", r.status === 503 && /Node/.test(r.body) && without.status === 200 && alive(rust.pid), [r, without.status]);
+await rust.stop();
+const fresh = path.join(work, "fresh");
+rust = await start("whole", fresh, 23910, mock, NAP);
+check("the first start needs it for the database", rust.log.some((l) => l.line.includes("[DB][migrate]")), rust.log);
+await until(() => !child(rust.pid), 8000);
+check("and no longer", !child(rust.pid) && (await api(23910, "GET", "/api/settings")).status === 200, child(rust.pid));
+await rust.stop();
+const older = new DatabaseSync(path.join(fresh, "db/data.sqlite"));
+older.exec("DROP TABLE proxyPoolFitness; UPDATE _meta SET value='7' WHERE key IN ('schemaVersion','backupSchemaVersion')");
+older.close();
+rust = await start("whole", fresh, 23910, mock, NAP);
+check("nor does a database of an older version go without it", rust.log.some((l) => l.line.includes("[DB][migrate] applied #8")) && !rust.log.some((l) => l.line.includes("Node starts when it is needed")), rust.log);
+await rust.stop();
+
+// ── what a start has to do ──────────────────────────────────────────────────
+// No page is opened here: they are files, and nothing may depend on them.
+let passed = 0;
+const door = net.createServer((from) => {
+  passed += 1;
+  const to = net.connect(mock.port, "127.0.0.1");
+  for (const [a, b] of [[from, to], [to, from]]) a.on("error", () => b.destroy()).pipe(b);
+}).listen(0, "127.0.0.1");
+await until(() => door.address());
+const saved = JSON.parse(db.prepare("SELECT data FROM settings WHERE id=1").get().data);
+const keep = (settings) => db.prepare("UPDATE settings SET data=? WHERE id=1").run(JSON.stringify(settings));
+const begun = new Date().toISOString();
+db.prepare("INSERT INTO providerConnections (id,provider,authType,name,priority,isActive,data,createdAt,updatedAt) VALUES (?,?,?,?,?,?,?,?,?)").run("conn-jauh", "deepseek", "apikey", "jauh", 1, 1, JSON.stringify({ apiKey: "sk-ok", testStatus: "active" }), begun, begun);
+const away = chat(false, { body: { model: "deepseek/deepseek-chat", messages: [{ role: "user", content: "halo" }] } });
+for (const [how, side, more] of [["Node behind the gateway", "whole", { ...NAP, VANSROUTER_NODE_PROVIDERS: "deepseek" }], ["Node alone", "node", OWN], ["the gateway", "whole", NAP]]) {
+  keep({ ...saved, outboundProxyEnabled: true, outboundProxyUrl: `http://127.0.0.1:${door.address().port}`, outboundNoProxy: "" });
+  rust = await start(side, dir, 23910, mock, more);
+  if (side === "node") await wait(1500);
+  passed = 0;
+  r = await call(23910, away);
+  check(`${how} uses the saved outbound proxy after a start`, r.status === 200 && passed > 0, [r.status, r.body, passed]);
+  await rust.stop();
+}
+keep(saved);
+db.prepare("DELETE FROM providerConnections WHERE id='conn-jauh'").run();
+door.close();
 
 // ── a log nobody reads ──────────────────────────────────────────────────────
 rust = await start("rust", dir, 23910, mock, OWN);

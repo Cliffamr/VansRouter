@@ -2,13 +2,12 @@
 //! it is there, starting and stopping it, its extras, and its own pages.
 
 use super::{ok, refuse, Answer, Ask, Stop};
-use crate::guard;
 use crate::http::{Call, Failed, Headers, Redirects, Route};
 use crate::kinds::wire;
 use crate::reply::{Body, Reply};
 use crate::state::App;
 use axum::extract::Request;
-use axum::http::{HeaderMap, Method};
+use axum::http::Method;
 use axum::response::Response;
 use std::fs::File;
 use std::path::{Path, PathBuf};
@@ -60,22 +59,25 @@ async fn said_by(program: &str, args: &[&str], patience: Option<Duration>) -> Op
 }
 /// A program that opens no window.
 fn quiet(program: impl AsRef<std::ffi::OsStr>, args: &[&str]) -> Command {
-    let mut command = Command::new(program);
+    let mut command = crate::node::command(program);
     #[cfg(windows)]
     command.creation_flags(0x0800_0000);
     command.args(args).envs(js::env_files());
     command
 }
-/// `findHeadroomBinary()`
-fn program() -> Option<String> {
+/// A program in this folder.
+pub fn program_in(folder: &Path, name: &str) -> Option<PathBuf> {
     let names: Vec<String> = if cfg!(windows) {
         let kinds = js::env("PATHEXT").unwrap_or(".COM;.EXE;.BAT;.CMD".into());
-        kinds.split(';').map(|kind| format!("headroom{}", kind.to_lowercase())).collect()
+        kinds.split(';').map(|kind| format!("{name}{}", kind.to_lowercase())).collect()
     } else {
-        vec!["headroom".into()]
+        vec![name.into()]
     };
-    let places = search_path();
-    let found = std::env::split_paths(&places).flat_map(|at| names.iter().map(move |name| at.join(name))).find(|file| super::tools::is_program(file));
+    names.iter().map(|name| folder.join(name)).find(|file| super::tools::is_program(file))
+}
+/// `findHeadroomBinary()`
+fn program() -> Option<String> {
+    let found = std::env::split_paths(&search_path()).find_map(|at| program_in(&at, "headroom"));
     found.map(|file| file.to_string_lossy().into_owned())
 }
 /// `findPython310()`: one that has Headroom, or else the first that is new enough.
@@ -181,7 +183,7 @@ impl Files {
     }
 }
 async fn signal(kind: &str, pid: u32) -> bool {
-    let mut kill = Command::new("kill");
+    let mut kill = crate::node::command("kill");
     kill.args([kind, &pid.to_string()]).stdout(Stdio::null()).stderr(Stdio::null());
     kill.status().await.is_ok_and(|s| s.success())
 }
@@ -353,19 +355,11 @@ pub async fn remove_extras(ask: &Ask<'_>) -> Answer {
 // ── its own pages ───────────────────────────────────────────────────────────
 
 pub const PAGES: &str = "/api/headroom/proxy/";
-/// They may be looked at by everybody who signed in.
-const OPEN: [&str; 6] = ["dashboard", "health", "stats", "stats-lifetime", "stats-history", "transformations/feed"];
-
-fn may_see(app: &App, method: &Method, page: &str, headers: &HeaderMap) -> bool {
-    let is_file = page.strip_prefix("dashboard/static/").is_some_and(|file| file.split('/').all(|part| !part.starts_with(['.', '~'])));
-    let is_open = matches!(*method, Method::GET | Method::HEAD) && (OPEN.contains(&page) || is_file);
-    (is_open && guard::session(app, headers).is_some()) || guard::may_change_machine(app, headers)
-}
 /// Passes a request on to Headroom. `Err`: one for Node.
 pub async fn page(app: &Arc<App>, request: Request) -> Result<Response, Request> {
     let page = request.uri().path().strip_prefix(PAGES).unwrap_or_default();
     let is_plain = |part: &str| !part.is_empty() && !matches!(part, "." | "..") && part.bytes().all(|b| b.is_ascii_alphanumeric() || b"-._~".contains(&b));
-    if !page.split('/').all(is_plain) || !super::blocking(|| may_see(app, request.method(), page, request.headers())) {
+    if !page.split('/').all(is_plain) {
         return Err(request);
     }
     let Ok(settings) = super::blocking(|| vr_store::settings::get(&app.db)) else { return Err(request) };

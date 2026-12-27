@@ -18,6 +18,7 @@ export const CLI = "<token of the command line>";
 export function dashboard({ add, account, builtin, compatible, combo, key, get, post, later, FAR, models, REGISTRY }) {
   /** A step Node has to answer. */
   const node = (step) => ({ ...step, node: true });
+  const any = (step) => ({ ...step, any: true });
   const put = (path, body, headers = {}) => ({ method: "PUT", path, headers, body });
   const patch = (path, body, headers = {}) => ({ method: "PATCH", path, headers, body });
   const remove = (path, headers = {}) => ({ method: "DELETE", path, headers });
@@ -50,7 +51,7 @@ export function dashboard({ add, account, builtin, compatible, combo, key, get, 
   add("dashboard/login/cookies", () => {
     const [good, bad] = [session(), session({}, { secret: "lain" })];
     const cookies = { ours: [`a=b; auth_token=${good}; c=d`, `a=b;auth_token=${good}`, `auth_token=${bad}; auth_token=${good}`, `auth_token=${good};`, `auth_token=${good.replace("e", "%65")}`], node: [`auth_token=${good}; auth_token=${bad}`, `AUTH_TOKEN=${good}`, `auth_token="${good}"`, `auth_token=${good}%20`, "auth_token=", "auth_token", `xauth_token=${good}`, `auth_token =${good}`] };
-    return { settings: LOGIN, steps: [...cookies.ours.map((cookie) => get("/api/keys", { cookie })), ...cookies.node.map((cookie) => node(get("/api/keys", { cookie })))] };
+    return { settings: LOGIN, steps: [...cookies.ours.map((cookie) => get("/api/keys", { cookie })), ...cookies.node.map((cookie) => any(get("/api/keys", { cookie })))] };
   });
   add("dashboard/login/tokens", () => {
     const now = Math.floor(Date.now() / 1000);
@@ -62,7 +63,7 @@ export function dashboard({ add, account, builtin, compatible, combo, key, get, 
       session({}, { secret: "lain" }), session({}, { header: { alg: "none" } }), session({}, { header: {} }), session({}, { header: { alg: "HS512" } }), session({}, { header: { alg: "HS512" }, hash: "sha512" }), session({}, { header: { alg: "HS256", crit: ["x"] } }), session({}, { header: { alg: "HS256", b64: false, crit: ["b64"] } }), session({}, { header: "bukan json" }),
       `${parts[0]}.${parts[1]}.`, `${parts[0]}.${parts[1]}`, parts[0], "", "..", `${good}.x`, `${good}=`, `${good.slice(0, -1)}`, `${good.slice(0, -4)}AAAA`, `${parts[0]}.${b64({ authenticated: true, exp: now + 99999 })}.${parts[2]}`, `${good}x`,
     ];
-    return { settings: LOGIN, steps: [...[good, session({ nbf: now - 5, user: "x" }), session({ iat: now + 600 }), session({ iat: undefined })].map((t) => get("/api/keys", signed(t))), ...tokens.map((t) => node(get("/api/keys", signed(t))))] };
+    return { settings: LOGIN, steps: [...[good, session({ nbf: now - 5, user: "x" }), session({ iat: now + 600 }), session({ iat: undefined })].map((t) => get("/api/keys", signed(t))), ...tokens.map((t) => any(get("/api/keys", signed(t))))] };
   });
   add("dashboard/login/settings", () => ({
     settings: { ...LOGIN, tunnelDashboardAccess: false, tunnelUrl: "https://a.example", tailscaleUrl: "http://b.example" },

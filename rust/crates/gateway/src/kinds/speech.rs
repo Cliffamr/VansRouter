@@ -357,7 +357,7 @@ impl Drop for Workplace {
 }
 /// `execFile(program, args)`
 async fn run(program: &str, args: &[&str]) -> Result<(), Failed> {
-    let done = tokio::process::Command::new(program).args(args).stdin(std::process::Stdio::null()).kill_on_drop(true).output().await;
+    let done = crate::node::command(program).args(args).stdin(std::process::Stdio::null()).kill_on_drop(true).output().await;
     let done = done.map_err(|e| Failed::new(if e.kind() == std::io::ErrorKind::NotFound { format!("spawn {program} ENOENT") } else { e.to_string() }))?;
     if done.status.success() {
         return Ok(());

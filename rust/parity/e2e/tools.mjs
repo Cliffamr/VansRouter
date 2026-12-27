@@ -7,7 +7,7 @@ import { DatabaseSync } from "node:sqlite";
 // ── the home ────────────────────────────────────────────────────────────────
 
 /** Everything these tools keep. */
-const PLACES_AT_HOME = ["headroom", ".local/bin", ".claude", ".claude.json", ".codex", ".config", ".factory", ".openclaw", ".agen", ".hermes", ".cline", ".local/share/kilo", ".deepseek", ".jcode", ".grok", ".pi", ".omp", ".forge", ".smelt", ".codewhale"];
+const PLACES_AT_HOME = ["headroom", "tunnel", "pxpipe", ".pm2", "model-catalog.json", "model-catalog-raw.json", ".local/bin", ".claude", ".claude.json", ".codex", ".config", ".factory", ".openclaw", ".agen", ".hermes", ".cline", ".local/share/kilo", ".deepseek", ".jcode", ".grok", ".pi", ".omp", ".forge", ".smelt", ".codewhale"];
 const PROGRAMS = ["claude", "codex", "opencode", "droid", "openclaw", "hermes", "cline", "kilo", "deepseek", "jcode", "grok", "pi", "omp", "crush", "forge", "smelt", "codewhale"];
 const KEYS = "CREATE TABLE auth_credentials (id INTEGER PRIMARY KEY, provider TEXT, credential_type TEXT, data TEXT, disabled_cause TEXT, identity_key TEXT, created_at INTEGER, updated_at)";
 

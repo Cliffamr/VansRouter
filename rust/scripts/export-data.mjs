@@ -52,6 +52,7 @@ const caveman = await load("open-sse/rtk/cavemanPrompts.js");
 const ponytail = await load("open-sse/rtk/ponytailPrompts.js");
 const signatures = await load("open-sse/config/defaultThinkingSignature.js");
 const presets = await load("src/lib/comboPresets.js");
+const { PROVIDER_ALIASES } = await load("src/lib/modelCatalog/sync.js");
 // A module of the older kind, which Node takes for one of the newer.
 const cowork = {};
 new Function("module", fs.readFileSync(path.join(ROOT, "src/shared/constants/coworkPlugins.js"), "utf8"))(cowork);
@@ -129,6 +130,14 @@ const files = {
       netlify: { zip: Buffer.from(zipped.zip).toString("base64"), sha256: zipped.sha256, page: Buffer.from(page.content).toString(), sha1: page.sha1 },
     },
   },
+};
+
+files.catalog = {
+  names: PROVIDER_ALIASES,
+  entries: registry.flatMap((provider) => (provider.models || []).map((m) => {
+    const { contextWindow, maxOutput } = caps.getCapabilitiesForModel(provider.id, m.id);
+    return { provider: provider.id, model: m.id, contextLength: m.contextLength, current: { contextWindow, maxOutput } };
+  })),
 };
 
 /** What `Intl.DisplayNames` calls languages, scripts and regions in English. */

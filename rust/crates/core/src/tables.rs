@@ -29,6 +29,8 @@ table!(SIGNATURES, "signatures.json");
 table!(NODE_ONLY, "nodeOnly.json");
 table!(DASHBOARD, "dashboard.json");
 table!(NAMES, "names.json");
+// The models models.dev is asked about, with the limits known here.
+table!(CATALOG_ENTRIES, "catalog.json");
 
 fn re_of(v: &Value) -> JsRegex {
     let r = v.g("$re");

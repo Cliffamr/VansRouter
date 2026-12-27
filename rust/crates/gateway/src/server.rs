@@ -1,10 +1,12 @@
 //! The public server. Each request is answered here, or passed on to Node.
 
 use crate::node::Node;
+use crate::pages::Pages;
 use crate::reply::{Body as Content, Chunks, Reply};
 use crate::state::{blocking, App, Client};
 use crate::kinds::{self, forms, Kind};
-use crate::{api, chat, dashboard, gemini, guard, info, log, models, ollama};
+use crate::guard::Door;
+use crate::{api, chat, dashboard, gemini, guard, info, log, models, ollama, upkeep};
 use axum::body::{Body, Bytes};
 use axum::extract::{ConnectInfo, Request, State};
 use axum::http::{header, request::Parts, Method};
@@ -24,13 +26,14 @@ const MAX_BODY: f64 = 8.0 * 1024.0 * 1024.0;
 
 pub struct Server {
     pub node: Node,
+    pages: Option<Pages>,
     app: OnceLock<Arc<App>>,
     /// When to look at the database again, and why it could not be used.
     waiting: Mutex<(Instant, String)>,
 }
 impl Server {
-    pub fn new(node: Node) -> Self {
-        Server { node, app: OnceLock::new(), waiting: Mutex::new((Instant::now(), String::new())) }
+    pub fn new(node: Node, pages: Option<Pages>) -> Self {
+        Server { node, pages, app: OnceLock::new(), waiting: Mutex::new((Instant::now(), String::new())) }
     }
     /// Available once Node has created or upgraded the database.
     pub fn app(&self) -> Option<Arc<App>> {
@@ -44,22 +47,49 @@ impl Server {
         if !self.node.is_up() || waiting.0 > Instant::now() {
             return None;
         }
-        // Known now: Node has told what its `.env` files say.
-        let data_dir = vr_store::data_dir();
-        match Db::open(&vr_store::database_file(&data_dir)) {
-            Ok(db) => {
-                let app = Arc::new(App::new(db, data_dir, self.node.clone()));
-                let _ = self.app.set(app.clone());
-                Some(app)
-            }
+        match self.open() {
+            Ok(app) => Some(app),
             Err(e) => {
                 if waiting.1 != e {
                     log::err(&format!("[Gateway] database not ready ({e}); Node answers for now"));
                 }
-                *waiting = (Instant::now() + Duration::from_secs(1), e);
+                *waiting = (Instant::now() + Duration::from_millis(200), e);
                 None
             }
         }
+    }
+    /// What the `.env` files say must be known by now.
+    fn open(&self) -> vr_store::Result<Arc<App>> {
+        let data_dir = vr_store::data_dir();
+        let db = Db::open(&vr_store::database_file(&data_dir))?;
+        let app = self.app.get_or_init(|| {
+            let app = Arc::new(App::new(db, data_dir, self.node.clone()));
+            upkeep::start(&app);
+            app
+        });
+        Ok(app.clone())
+    }
+    /// Starts without Node, which is possible when it has made the database and
+    /// left it whole.
+    pub fn open_alone(&self) {
+        let file = vr_store::database_file(&vr_store::data_dir());
+        if Db::check(&file).is_ok_and(|()| self.open().is_ok()) {
+            log::out(&format!("[Gateway] database: {}; Node starts when it is needed", file.display()));
+        }
+    }
+    pub fn is_open(&self) -> bool {
+        self.app.get().is_some()
+    }
+    /// Whether Node has work that no request shows: tunnels, interception, pings
+    /// that keep quotas going. It also makes the database.
+    pub fn needs_node(&self) -> bool {
+        let Some(app) = self.app() else { return true };
+        let Ok(settings) = blocking(|| settings::get(&app.db)) else { return true };
+        let pings = |name: &str| {
+            let of = |list: &str, is_on: fn(&Value) -> bool| settings.g(name).g(list).as_object().is_some_and(|l| l.values().any(is_on));
+            of("connections", |c| c.t()) || of("schedules", |s| s.g("enabled") == &Value::Bool(true))
+        };
+        ["tunnelEnabled", "tailscaleEnabled", "mitmEnabled", "pxpipeEnabled"].iter().any(|k| settings.g(k).t()) || pings("claudeAutoPing") || pings("codexAutoPing")
     }
 }
 
@@ -145,9 +175,24 @@ pub async fn answer(State(server): State<Arc<Server>>, ConnectInfo(peer): Connec
     let Some(app) = server.app() else { return server.node.forward(request).await };
     let path = request.uri().path();
     let Some(task) = Task::of(request.method(), path) else {
-        return if endpoint(path).is_some() { app.node.forward(request).await } else { dashboard::answer(app, request).await };
+        if guard::is_for_models(path) {
+            return match admit(&app, &request, true) {
+                Err(refusal) => refusal.now(),
+                Ok(_) => app.node.forward(request).await,
+            };
+        }
+        if let Some(pages) = &server.pages
+            && let Some(page) = pages.answer(&app, request.method(), request.uri(), request.headers()).await
+        {
+            return page;
+        }
+        return dashboard::answer(app, request).await;
     };
-    let Some(settings) = settings_for(&app, &request) else { return app.node.forward(request).await };
+    let settings = match admit(&app, &request, false) {
+        Ok(Some(settings)) => settings,
+        Ok(None) => return app.node.forward(request).await,
+        Err(refusal) => return refusal.now(),
+    };
     match task {
         Task::Chat(dialect) => talk(app, settings, request, dialect).await,
         Task::Work(kind) => order(app, settings, request, kind).await,
@@ -186,7 +231,7 @@ pub async fn answer(State(server): State<Arc<Server>>, ConnectInfo(peer): Connec
 pub fn from_here(app: Arc<App>, mut request: Request) -> Pin<Box<dyn Future<Output = Response> + Send>> {
     guard::identify(request.headers_mut(), std::net::Ipv4Addr::LOCALHOST.into());
     Box::pin(async move {
-        match (Task::of(request.method(), request.uri().path()), settings_for(&app, &request)) {
+        match (Task::of(request.method(), request.uri().path()), admit(&app, &request, false).ok().flatten()) {
             (Some(Task::Chat(dialect)), Some(settings)) => talk(app, settings, request, dialect).await,
             (Some(Task::Work(kind)), Some(settings)) => order(app, settings, request, kind).await,
             _ => app.node.forward(request).await,
@@ -242,10 +287,15 @@ async fn read_json(parts: &Parts, body: Body) -> Result<(Bytes, Value), (Reply, 
     }
 }
 
-/// The settings, unless Node has to decide whether this client may come in.
-fn settings_for(app: &App, request: &Request) -> Option<Arc<Value>> {
-    let settings = blocking(|| settings::get(&app.db)).ok()?;
-    guard::may_use_models(app, &settings, request.headers(), request.uri()).then_some(settings)
+/// The settings; `None` when Node has to decide whether this client may come in,
+/// and `Err` when it may not. `goes_on`: Node answers in any case.
+fn admit(app: &App, request: &Request, goes_on: bool) -> Result<Option<Arc<Value>>, Reply> {
+    let Ok(settings) = blocking(|| settings::get(&app.db)) else { return Ok(None) };
+    match guard::models(app, &settings, request.headers(), request.uri(), goes_on) {
+        Door::Open => Ok(Some(settings)),
+        Door::Unknown => Ok(None),
+        Door::Shut(refusal) => Err(refusal),
+    }
 }
 fn client_of(parts: &Parts, body_bytes: usize) -> Client {
     Client {

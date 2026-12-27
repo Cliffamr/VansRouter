@@ -10,7 +10,6 @@ use crate::reply::Reply;
 use crate::state::{blocking, App};
 use std::collections::HashMap;
 use std::sync::{Arc, LazyLock, Mutex, PoisonError};
-use tokio::process::Command;
 use tokio::sync::OnceCell;
 use vr_core::js::{self, J, JMut, Value, NULL};
 use vr_core::tables::DASHBOARD;
@@ -225,7 +224,7 @@ async fn minimax(app: &App, provider: &str, kind: &str, wanted: &str) -> Found {
 const ON_WINDOWS: &str = "Add-Type -AssemblyName System.Speech; $s = New-Object System.Speech.Synthesis.SpeechSynthesizer; \
 $s.GetInstalledVoices() | ForEach-Object { $v = $_.VoiceInfo; [PSCustomObject]@{ Name=$v.Name; Culture=$v.Culture.Name; Gender=$v.Gender } } | ConvertTo-Json -Compress";
 pub async fn said_by(program: &str, args: &[&str]) -> Option<String> {
-    let mut command = Command::new(program);
+    let mut command = crate::node::command(program);
     // No window for it.
     #[cfg(windows)]
     command.creation_flags(0x0800_0000);

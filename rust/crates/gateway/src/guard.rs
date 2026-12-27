@@ -5,9 +5,10 @@ use crate::reply::Reply;
 use crate::state::{blocking, App, Client};
 use crate::{auth, jwt, log};
 use axum::http::header::HeaderMap;
-use axum::http::{HeaderValue, Uri};
+use axum::http::{HeaderValue, Method, Uri};
 use std::net::IpAddr;
 use vr_core::js::{self, J, Value};
+use vr_core::{jsre, obj};
 use vr_store::settings;
 
 /// Headers as an object: lower-case names, repeated ones joined.
@@ -92,35 +93,65 @@ fn api_key(headers: &HeaderMap, uri: &Uri) -> String {
     sent.or_else(query).unwrap_or_default()
 }
 
-/// `canAccessPublicLlmApi(request)`. What is refused here goes to Node, which
-/// checks again, writes the log line and answers.
-pub fn may_use_models(app: &App, settings: &Value, headers: &HeaderMap, uri: &Uri) -> bool {
+/// What `proxy(request)` says to a request.
+pub enum Door {
+    Open,
+    Shut(Reply),
+    /// Only Node can tell.
+    Unknown,
+}
+fn shut(status: u16, why: &str) -> Door {
+    Door::Shut(Reply::plain(status, &obj! { "error": why }))
+}
+/// Next gives other spellings of an address another meaning before it asks.
+fn is_usual(path: &str) -> bool {
+    path.starts_with('/') && path[1..].split('/').all(|p| !matches!(p, "" | "." | "..") && !p.contains('\\') && !p.to_ascii_lowercase().contains("%2e"))
+}
+
+/// `isPublicLlmApi(pathname)`
+pub fn is_for_models(path: &str) -> bool {
+    ["/v1", "/v1beta", "/api/v1", "/api/v1beta", "/codex"].iter().any(|p| path.strip_prefix(p).is_some_and(|rest| rest.is_empty() || rest.starts_with('/')))
+}
+/// `canAccessPublicLlmApi(request)`. `goes_on`: Node checks again and writes down
+/// who came in.
+pub fn models(app: &App, settings: &Value, headers: &HeaderMap, uri: &Uri, goes_on: bool) -> Door {
     let (path, host) = (uri.path(), get(headers, "host"));
-    // `None`: only Node knows the token.
-    let Some(trusted) = auth::trusted(&app.data_dir, &object(headers)) else { return false };
-    if is_local(headers) {
-        if js::env("DEBUG_AUTH").is_some_and(|v| !v.is_empty()) {
-            log::out(&format!("[dashboardGuard] {path} public LLM allowed (local=true, host={host})"));
+    let note = |how: String| log::out(&format!("[dashboardGuard] {path} public LLM {how}"));
+    let let_in = |how: String| {
+        if !goes_on {
+            note(format!("allowed {how}"));
         }
-        return true;
+        Door::Open
+    };
+    let Some(trusted) = auth::trusted(&app.data_dir, &object(headers)) else { return Door::Unknown };
+    if is_local(headers) {
+        let is_told = js::env("DEBUG_AUTH").is_some_and(|v| !v.is_empty());
+        return if is_told { let_in(format!("(local=true, host={host})")) } else { Door::Open };
     }
     if trusted {
-        log::out(&format!("[dashboardGuard] {path} public LLM allowed via CLI token (host={host})"));
-        return true;
+        return let_in(format!("via CLI token (host={host})"));
     }
     let key = api_key(headers, uri);
     let known = if key.is_empty() { None } else { blocking(|| vr_store::keys::validate(&app.db, &key)).ok().flatten() };
     if let Some(record) = known {
-        let id = js::head(record.g("id").s(), 8).into_owned();
-        log::out(&format!("[dashboardGuard] {path} public LLM allowed via API key (host={host}, keyId={id})"));
-        return true;
+        return let_in(format!("via API key (host={host}, keyId={})", js::head(record.g("id").s(), 8)));
     }
-    let open = settings.g("requireApiKey") != &Value::Bool(true) && settings.g("allowRemoteNoApiKey") == &Value::Bool(true);
-    if open && !key.is_empty() {
-        let masked = js::head(&key, 8);
-        log::out(&format!("[dashboardGuard] {path} public LLM blocked: API key provided but invalid (host={host}, masked={masked}...)"));
+    let (needs_key, is_open) = (settings.opt("requireApiKey"), settings.opt("allowRemoteNoApiKey"));
+    let is_open_to_all = needs_key != Some(&Value::Bool(true)) && is_open == Some(&Value::Bool(true));
+    let is_ours = is_open_to_all && !goes_on || !is_open_to_all && is_usual(path);
+    if !key.is_empty() && is_ours {
+        note(format!("blocked: API key provided but invalid (host={host}, masked={}...)", js::head(&key, 8)));
     }
-    open
+    if is_open_to_all {
+        return Door::Open;
+    }
+    if !is_ours {
+        return Door::Unknown;
+    }
+    note(format!("blocked: remote API key required (host={host}, requireApiKey={}, allowRemoteNoApiKey={})", js::opt_to_string(needs_key), js::opt_to_string(is_open)));
+    let mut reply = Reply::plain(401, &obj! { "error": "API key required for remote API access" });
+    reply.headers.push(("access-control-allow-origin".into(), "*".into()));
+    Door::Shut(reply)
 }
 
 // ── the dashboard ───────────────────────────────────────────────────────────
@@ -142,6 +173,20 @@ pub fn session(app: &App, headers: &HeaderMap) -> Option<Value> {
 fn is_session(claims: &Value) -> bool {
     claims.g("authenticated") == &Value::Bool(true)
 }
+/// Whether a cookie holds a token of our own that nothing here takes: an odd one, or
+/// one written in an odd way.
+fn has_odd_token(app: &App, headers: &HeaderMap) -> bool {
+    if session(app, headers).is_some() {
+        return false;
+    }
+    let (all, secret) = (get(headers, "cookie"), jwt::secret(&app.data_dir));
+    let is_for_password = |name: &str| name.trim_start_matches(' ') == "password_change" && may_change_password(app, headers);
+    let texts = all.split(';').filter_map(|c| c.split_once('=')).filter(|(name, _)| !is_for_password(name));
+    texts.filter_map(|(_, t)| String::from_utf8(js::percent_decode(t)).ok()).any(|t| {
+        let token = t.trim_matches([' ', '"', '=']);
+        jwt::is_ours(token, &secret) && !jwt::has_ended(token, js::now_s() as f64)
+    })
+}
 /// Whether this is somebody who has to choose a password first.
 pub fn may_change_password(app: &App, headers: &HeaderMap) -> bool {
     signed(app, headers, "password_change").is_some_and(|c| c.g("scope") == "password-change")
@@ -157,10 +202,60 @@ pub fn may_use_dashboard(app: &App, headers: &HeaderMap) -> bool {
         || blocking(|| settings::get(&app.db)).is_ok_and(|s| s.g("requireLogin") == &Value::Bool(false))
 }
 
-/// `canAccessLocalOnlyRoute(request)`: for what starts programs or gives away
-/// secrets of this machine.
-pub fn may_change_machine(app: &App, headers: &HeaderMap) -> bool {
-    is_own_tool(app, headers) || (is_local(headers) && may_use_dashboard(app, headers))
+/// `LOCAL_ONLY_PATHS`: what starts programs or gives away secrets of this machine.
+const LOCAL_ONLY: [&str; 16] = [
+    "/api/cli-tools/cowork-settings", "/api/cli-tools/antigravity-mitm", "/api/mcp/",
+    "/api/tunnel/tailscale-install", "/api/tunnel/tailscale-enable", "/api/tunnel/tailscale-disable", "/api/tunnel/tailscale-check",
+    "/api/tunnel/enable", "/api/tunnel/disable",
+    "/api/oauth/cursor/auto-import", "/api/oauth/kiro/auto-import", "/api/oauth/zed/auto-import",
+    "/api/auth/reset-password", "/api/headroom/start", "/api/headroom/stop", "/api/headroom/proxy",
+];
+/// `ALWAYS_PROTECTED`: not without a login, even when none is required.
+const SIGNED_ONLY: [&str; 7] = [
+    "/api/shutdown", "/api/settings/database", "/api/version/shutdown", "/api/version/update",
+    "/api/oauth/cursor/auto-import", "/api/oauth/kiro/auto-import", "/api/oauth/zed/auto-import",
+];
+/// `PUBLIC_API_PATHS`
+const FOR_ALL: [&str; 10] = [
+    "/api/health", "/api/ready", "/api/init", "/api/locale", "/api/auth/login", "/api/auth/logout", "/api/auth/status", "/api/auth/oidc",
+    "/api/version", "/api/settings/require-login",
+];
+/// `isHeadroomReadOnlyRequest(request, pathname)`
+fn only_looks_at_headroom(method: &Method, path: &str) -> bool {
+    const PAGES: [&str; 6] = ["dashboard", "health", "stats", "stats-lifetime", "stats-history", "transformations/feed"];
+    let Some(page) = path.strip_prefix("/api/headroom/proxy/").filter(|_| matches!(*method, Method::GET | Method::HEAD)) else { return false };
+    let is_file = |rest: &str| rest.split('/').all(|p| jsre!(r"^[A-Za-z0-9_-][A-Za-z0-9._-]*$").test(p));
+    PAGES.contains(&page) || page.strip_prefix("dashboard/static/").is_some_and(is_file)
+}
+/// `proxy(request)` for the dashboard's calls.
+pub fn dashboard(app: &App, method: &Method, path: &str, headers: &HeaderMap) -> Door {
+    let Some(is_tool) = auth::trusted(&app.data_dir, &object(headers)) else { return Door::Unknown };
+    let is_signed = || session(app, headers).is_some();
+    let is_known = || is_tool || is_signed() || blocking(|| settings::get(&app.db)).is_ok_and(|s| s.g("requireLogin") == &Value::Bool(false));
+    let refuse = |status: u16, how: Option<String>, why: &str| {
+        if !is_usual(path) || has_odd_token(app, headers) {
+            return Door::Unknown;
+        }
+        if let Some(how) = how {
+            log::out(&format!("[dashboardGuard] {path} blocked: {how}"));
+        }
+        shut(status, why)
+    };
+    let host = || get(headers, "host");
+    if LOCAL_ONLY.iter().any(|p| path.starts_with(p)) && !(only_looks_at_headroom(method, path) && is_signed()) && !is_tool && !(is_local(headers) && is_known()) {
+        let ip = Some(get(headers, "x-9r-real-ip")).filter(|ip| !ip.is_empty()).unwrap_or_else(|| "unknown".into());
+        return refuse(403, Some(format!("local-only route (host={}, ip={ip})", host())), "Local only: CLI token required");
+    }
+    if SIGNED_ONLY.iter().any(|p| path.starts_with(p)) {
+        return if is_tool || is_signed() { Door::Open } else { refuse(401, None, "Unauthorized") };
+    }
+    if FOR_ALL.iter().any(|p| path.strip_prefix(p).is_some_and(|rest| rest.is_empty() || rest.starts_with('/'))) || is_known() {
+        return Door::Open;
+    }
+    if method == Method::PATCH && path == "/api/settings" && may_change_password(app, headers) {
+        return Door::Open;
+    }
+    refuse(401, Some(format!("not authenticated (host={})", host())), "Unauthorized")
 }
 
 #[cfg(test)]

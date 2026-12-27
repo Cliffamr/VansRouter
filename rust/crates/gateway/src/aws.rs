@@ -399,7 +399,7 @@ impl Asked<'_> {
 /// `resolveProcessCredentials(…)`: what a program prints.
 async fn program(name: &str, line: &str) -> Result<Found, String> {
     let (shell, option) = if cfg!(windows) { ("cmd.exe", "/c") } else { ("/bin/sh", "-c") };
-    let ran = tokio::process::Command::new(shell).arg(option).arg(line).stdin(std::process::Stdio::null()).output().await.map_err(|e| e.to_string())?;
+    let ran = crate::node::command(shell).arg(option).arg(line).stdin(std::process::Stdio::null()).output().await.map_err(|e| e.to_string())?;
     if !ran.status.success() {
         return Err(format!("Command failed: {line}\n{}", String::from_utf8_lossy(&ran.stderr)));
     }

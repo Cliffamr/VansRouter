@@ -12,9 +12,11 @@ export function env(dir, port, mock) {
   const keep = Object.fromEntries(["PATH", "LANG"].map((k) => [k, process.env[k]]));
   return {
     ...keep, PATH: `${dir}/programs:${keep.PATH}`, HOME: dir, DATA_DIR: dir, DATA_DIR_ALLOW_TEMP: "1", PORT: String(port), HOSTNAME: "127.0.0.1", TZ: "Asia/Jakarta", NODE_ENV: "production",
-    JWT_SECRET: "e2e-secret-e2e-secret-e2e-secret", API_KEY_SECRET: "e2e-key-secret", LOG_LEVEL: process.env.E2E_LOG || "INFO",
+    JWT_SECRET: "e2e-secret-e2e-secret-e2e-secret", API_KEY_SECRET: "e2e-key-secret", LOG_LEVEL: process.env.E2E_LOG || "INFO", MODEL_CATALOG_SYNC: "off",
     HTTPS_PROXY: `http://127.0.0.1:${mock.port}`, NO_PROXY: "127.0.0.1,localhost", NODE_EXTRA_CA_CERTS: mock.ca,
     FETCH_CONNECT_TIMEOUT_MS: "3000", GEMINI_NATIVE_TTS_FETCH_TIMEOUT_MS: "1500", VANSROUTER_NODE_PROVIDERS: "", DEVIN_API_KEY: "kunci-devin", DEVIN_CLI_TIMEOUT_MS: "1500", ...surroundings(mock.port),
+    // A short one lets Node sleep between the cases.
+    ...(process.env.VANSROUTER_NODE_IDLE && { VANSROUTER_NODE_IDLE: process.env.VANSROUTER_NODE_IDLE }),
     NODE_OPTIONS: `--import=${new URL("tunnel.mjs", import.meta.url).href}`,
   };
 }
@@ -47,12 +49,12 @@ export const api = async (port, method, p, body) => {
   return { status: r.status, json: (() => { try { return JSON.parse(r.body); } catch { return null; } })() };
 };
 
-/** Starts Node (`node`, `base`) or the gateway in front of Node, with the data in `dir`. */
+/** Starts Node (`node`, `base`), the gateway in front of Node, or the way somebody
+ * starts VansRouter (`whole`), with the data in `dir`. */
 export async function start(side, dir, port, mock, extra = {}) {
-  const [bin, args] = side === "node" || side === "base"
-    ? [process.execPath, [path.join(arg("node"), "custom-server.js")]]
-    : [arg("gateway"), []];
-  const child = spawn(bin, args, { env: { ...env(dir, port, mock), VANSROUTER_NODE_SERVER: path.join(arg("node"), "custom-server.js"), VANSROUTER_GATEWAY: "0", ...extra }, stdio: ["ignore", "pipe", "pipe"] });
+  const script = extra.VANSROUTER_NODE_SERVER || path.join(arg("node"), "custom-server.js");
+  const [bin, args] = side === "rust" ? [arg("gateway"), []] : [process.execPath, [script]];
+  const child = spawn(bin, args, { env: { ...env(dir, port, mock), VANSROUTER_NODE_SERVER: script, VANSROUTER_GATEWAY: side === "whole" ? path.resolve(arg("gateway")) : "0", ...extra }, stdio: ["ignore", "pipe", "pipe"] });
   process.on("exit", () => child.kill("SIGKILL"));
   const log = [];
   for (const from of ["stdout", "stderr"]) {

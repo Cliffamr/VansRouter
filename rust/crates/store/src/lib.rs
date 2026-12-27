@@ -74,6 +74,13 @@ fn is_shared(path: &Path) -> Result<bool> {
 }
 
 impl Db {
+    /// Whether a database is whole (`verifyDatabaseIntegrity(file)`). Only looks at it.
+    pub fn check(path: &Path) -> Result<()> {
+        let c = Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX).map_err(message)?;
+        let said: String = c.query_row("PRAGMA quick_check(1)", [], |row| row.get(0)).map_err(message)?;
+        if said == "ok" { Ok(()) } else { Err(said) }
+    }
+
     /// Opens an existing database. Fails while Node has not created or migrated it yet.
     pub fn open(path: &Path) -> Result<Db> {
         if !is_shared(path)? {
@@ -283,6 +290,11 @@ mod tests {
         assert!(Db::open(&file).err().unwrap().contains("Node does not write"));
         with("WAL");
         assert!(Db::open(&file).is_ok());
+        assert_eq!(Db::check(&file), Ok(()));
+        // Overwrites its last page.
+        let whole = std::fs::read(&file).unwrap();
+        std::fs::write(&file, [&whole[..whole.len() - 4096], &[7; 4096]].concat()).unwrap();
+        assert!(Db::check(&file).is_err());
         for end in ["", "-wal", "-shm"] {
             let _ = std::fs::remove_file(format!("{}{end}", file.display()));
         }

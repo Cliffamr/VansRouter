@@ -45,6 +45,17 @@ pub fn read(token: &str, secret: &[u8], now: f64) -> Option<Value> {
     let is_fine = header.g("alg") == "HS256" && !header.has("crit") && claims.g("exp").num().is_some() && in_time(&claims, now).is_ok();
     is_fine.then_some(claims)
 }
+/// Whether somebody who knows the secret made it, whatever it says.
+pub fn is_ours(token: &str, secret: &[u8]) -> bool {
+    use ring::hmac::{verify, Key, HMAC_SHA256, HMAC_SHA384, HMAC_SHA512};
+    let Some((signature, signed)) = token.rsplit_once('.').and_then(|(signed, s)| Some((js::b64url_decode(s)?, signed))) else { return false };
+    !secret.is_empty() && [HMAC_SHA256, HMAC_SHA384, HMAC_SHA512].iter().any(|kind| verify(&Key::new(*kind, secret), signed.as_bytes(), &signature).is_ok())
+}
+/// Whether its time is over, so that nobody takes it any more.
+pub fn has_ended(token: &str, now: f64) -> bool {
+    let claims = token.split('.').nth(1).and_then(object);
+    claims.is_some_and(|c| c.g("exp").num().is_some_and(|t| t <= now))
+}
 /// Compares every byte, so the time taken says nothing.
 pub fn same(a: &[u8], b: &[u8]) -> bool {
     a.len() == b.len() && a.iter().zip(b).fold(0, |d, (x, y)| d | (x ^ y)) == 0
@@ -188,6 +199,7 @@ mod tests {
         assert!(read(&token, b"lain", now).is_none());
         assert!(read(&token, b"rahasia", now + 61.0).is_none());
         assert!(make(obj! {}, 60, b"").is_none());
+        assert!(is_ours(&token, b"rahasia") && !is_ours(&token, b"lain") && !is_ours("a.b.", b"rahasia") && !is_ours("", b""));
     }
     #[test]
     fn keys_are_written_the_way_ring_reads_them() {

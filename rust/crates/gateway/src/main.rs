@@ -9,7 +9,8 @@ use std::sync::Arc;
 use tokio::net::TcpListener;
 use tokio_util::sync::CancellationToken;
 use vr_core::js;
-use vr_gateway::node::{Launch, Node};
+use vr_gateway::node::{take_env_files, Launch, Node, ENV_FILES};
+use vr_gateway::pages::Pages;
 use vr_gateway::server::{answer, Server};
 use vr_gateway::log;
 
@@ -53,8 +54,15 @@ async fn run() -> i32 {
     log::out(&format!("[Gateway] VansRouter {} listening on http://{host}:{port}", env!("CARGO_PKG_VERSION")));
 
     launch.data_dir = js::env("DATA_DIR").filter(|d| !d.is_empty()).map(|_| vr_store::data_dir());
+    // Otherwise Node tells, once it runs.
+    let env_files = std::env::var(ENV_FILES).ok().and_then(|found| js::parse(&found).ok());
+    env_files.iter().for_each(take_env_files);
+    launch.idle = Launch::idle_time();
     let node = Node::default();
-    let server = Arc::new(Server::new(node.clone()));
+    let server = Arc::new(Server::new(node.clone(), Pages::find(&launch.script)));
+    if env_files.is_some() && launch.idle.is_some() {
+        server.open_alone();
+    }
     let quit = CancellationToken::new();
     tokio::spawn({
         let quit = quit.clone();
@@ -66,7 +74,7 @@ async fn run() -> i32 {
     let routes = Router::new().fallback(answer).with_state(server.clone());
     let serving = axum::serve(listener, routes.into_make_service_with_connect_info::<SocketAddr>()).into_future();
     let code = tokio::select! {
-        code = node.run(launch, quit) => code,
+        code = node.run(launch, quit, || server.needs_node(), || server.is_open()) => code,
         _ = serving => 1,
     };
     if let Some(app) = server.app() {
