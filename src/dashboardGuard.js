@@ -33,8 +33,10 @@ const PUBLIC_API_PATHS = [
   "/api/settings/require-login",
 ];
 
-// Public top-level prefixes (LLM API endpoints with their own API key auth).
-const PUBLIC_PREFIXES = ["/v1", "/v1beta", "/api/v1", "/api/v1beta", "/codex"];
+// LLM API endpoints, open to API keys: the routes themselves, and the sources of
+// every rewrite to them in next.config.mjs. Next matches those in any case.
+const PUBLIC_ROUTES = ["/api/v1", "/api/v1beta"];
+const PUBLIC_REWRITES = ["/v1", "/v1beta", "/codex", "/responses", "/systemone"];
 
 // Always require JWT token regardless of requireLogin setting
 const ALWAYS_PROTECTED = [
@@ -139,7 +141,8 @@ export function isLocalRequest(request) {
 }
 
 function isPublicLlmApi(pathname) {
-  return PUBLIC_PREFIXES.some((p) => pathname === p || pathname.startsWith(`${p}/`));
+  const isUnder = (path) => (p) => path === p || path.startsWith(`${p}/`);
+  return PUBLIC_ROUTES.some(isUnder(pathname)) || PUBLIC_REWRITES.some(isUnder(pathname.toLowerCase()));
 }
 
 function extractApiKey(request) {

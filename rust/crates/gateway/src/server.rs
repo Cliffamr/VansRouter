@@ -94,19 +94,21 @@ impl Server {
 }
 
 /// The endpoint behind a path, after the rewrites of `next.config.mjs`.
-/// `/responses` and `/systemone` are left to Node: no access check covers them there.
 fn endpoint(path: &str) -> Option<&str> {
-    if path.starts_with("/codex/") {
+    use guard::rewritten;
+    if rewritten(path, "/codex").is_some_and(|rest| !rest.ends_with('/') && !rest.contains("//")) {
         return Some("responses");
     }
-    if matches!(path, "/v1" | "/v1/v1" | "/api/v1") {
-        return Some("models");
+    if let Some(at) = ["responses", "systemone"].into_iter().find(|at| rewritten(path, &format!("/{at}")) == Some("")) {
+        return Some(at);
     }
-    ["/v1/v1/", "/v1/", "/api/v1/"].iter().find_map(|p| path.strip_prefix(p))
+    let rest = rewritten(path, "/v1/v1").or_else(|| rewritten(path, "/v1")).or_else(|| path.strip_prefix("/api/v1"))?;
+    if rest.is_empty() { Some("models") } else { rest.strip_prefix('/') }
 }
 /// The same for Google's format: what comes after `models`.
 fn google(path: &str) -> Option<&str> {
-    ["/v1beta/models", "/api/v1beta/models"].iter().find_map(|p| path.strip_prefix(p)).filter(|rest| rest.is_empty() || rest.starts_with('/'))
+    let rest = guard::rewritten(path, "/v1beta").or_else(|| path.strip_prefix("/api/v1beta"))?;
+    rest.strip_prefix("/models").filter(|rest| rest.is_empty() || rest.starts_with('/'))
 }
 
 /// How a client writes its chat requests.

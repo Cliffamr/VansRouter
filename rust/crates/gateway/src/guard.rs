@@ -108,9 +108,16 @@ fn is_usual(path: &str) -> bool {
     path.starts_with('/') && path[1..].split('/').all(|p| !matches!(p, "" | "." | "..") && !p.contains('\\') && !p.to_ascii_lowercase().contains("%2e"))
 }
 
+/// What follows the source of a rewrite in `next.config.mjs`; Next takes those in
+/// any case.
+pub fn rewritten<'a>(path: &'a str, source: &str) -> Option<&'a str> {
+    let (start, rest) = path.split_at_checked(source.len())?;
+    (start.eq_ignore_ascii_case(source) && (rest.is_empty() || rest.starts_with('/'))).then_some(rest)
+}
 /// `isPublicLlmApi(pathname)`
 pub fn is_for_models(path: &str) -> bool {
-    ["/v1", "/v1beta", "/api/v1", "/api/v1beta", "/codex"].iter().any(|p| path.strip_prefix(p).is_some_and(|rest| rest.is_empty() || rest.starts_with('/')))
+    let is_route = |p: &str| path.strip_prefix(p).is_some_and(|rest| rest.is_empty() || rest.starts_with('/'));
+    ["/api/v1", "/api/v1beta"].iter().any(|p| is_route(p)) || ["/v1", "/v1beta", "/codex", "/responses", "/systemone"].iter().any(|p| rewritten(path, p).is_some())
 }
 /// `canAccessPublicLlmApi(request)`. `goes_on`: Node checks again and writes down
 /// who came in.
@@ -166,25 +173,25 @@ fn signed(app: &App, headers: &HeaderMap, name: &str) -> Option<Value> {
     let token = cookie(headers, name).filter(|t| !t.is_empty())?;
     jwt::read(&token, &jwt::secret(&app.data_dir), js::now_s() as f64)
 }
-/// What is known about somebody who signed in. Node takes any token of its own.
+/// What is known about somebody who signed in.
 pub fn session(app: &App, headers: &HeaderMap) -> Option<Value> {
     signed(app, headers, "auth_token").filter(is_session)
 }
 fn is_session(claims: &Value) -> bool {
     claims.g("authenticated") == &Value::Bool(true)
 }
-/// Whether a cookie holds a token of our own that nothing here takes: an odd one, or
-/// one written in an odd way.
+/// Whether a cookie holds a session of our own that is not read here: a token of
+/// another kind, or one written in an odd way.
 fn has_odd_token(app: &App, headers: &HeaderMap) -> bool {
     if session(app, headers).is_some() {
         return false;
     }
-    let (all, secret) = (get(headers, "cookie"), jwt::secret(&app.data_dir));
-    let is_for_password = |name: &str| name.trim_start_matches(' ') == "password_change" && may_change_password(app, headers);
-    let texts = all.split(';').filter_map(|c| c.split_once('=')).filter(|(name, _)| !is_for_password(name));
-    texts.filter_map(|(_, t)| String::from_utf8(js::percent_decode(t)).ok()).any(|t| {
+    let (all, secret, now) = (get(headers, "cookie"), jwt::secret(&app.data_dir), js::now_s() as f64);
+    let texts = all.split(';').filter_map(|c| c.split_once('=')).filter_map(|(_, t)| String::from_utf8(js::percent_decode(t)).ok());
+    texts.into_iter().any(|t: String| {
         let token = t.trim_matches([' ', '"', '=']);
-        jwt::is_ours(token, &secret) && !jwt::has_ended(token, js::now_s() as f64)
+        let is_no_session = jwt::read(token, &secret, now).is_some_and(|c| !is_session(&c));
+        !is_no_session && jwt::is_ours(token, &secret) && !jwt::has_ended(token, now)
     })
 }
 /// Whether this is somebody who has to choose a password first.
@@ -285,6 +292,17 @@ mod tests {
         assert_eq!(seen("127.0.0.1", &[("origin", "https://evil.example")]).2, false);
         assert_eq!(seen("127.0.0.1", &[("origin", "http://localhost:3000")]).2, true);
         assert_eq!(seen("127.0.0.1", &[("origin", "null")]).2, false);
+    }
+
+    #[test]
+    fn every_way_to_a_model_is_guarded() {
+        for path in ["/v1", "/v1/models", "/V1/chat/completions", "/v1beta", "/V1Beta/models", "/codex/x", "/CODEX/x", "/responses", "/Responses", "/systemone", "/SYSTEMONE", "/api/v1", "/api/v1beta/models"] {
+            assert!(is_for_models(path), "{path}");
+        }
+        // Next knows its own routes in one case only.
+        for path in ["/", "/v", "/v2", "/v1x", "/responsesx", "/api/V1/models", "/API/v1", "/api/v2", "/api/responses", "/dashboard", "/\u{e9}v1"] {
+            assert!(!is_for_models(path), "{path}");
+        }
     }
 
     #[test]

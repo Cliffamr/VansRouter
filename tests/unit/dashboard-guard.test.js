@@ -142,6 +142,23 @@ describe("dashboard guard public LLM API access", () => {
     expect(response.body.error).toBe("API key required for remote API access");
   });
 
+  // Next matches the source of a rewrite in any case, and every one leads to a model.
+  describe("every rewrite of next.config.mjs", async () => {
+    const { default: config } = await import("../../next.config.mjs");
+    const paths = (await config.rewrites()).map(({ source }) => source.replace(":path*", "x"));
+
+    it.each(paths.flatMap((path) => [path, path.toUpperCase()]))("%s needs an API key from outside", async (path) => {
+      const refused = await proxy(request(path, { host: "router.example.com" }));
+      expect(refused.status).toBe(401);
+      expect(refused.body.error).toBe("API key required for remote API access");
+
+      expect(await proxy(request(path, { host: "localhost:20128" }))).toBe(mocks.nextResponse);
+
+      mocks.validateApiKey.mockResolvedValue({ id: "key-1" });
+      expect(await proxy(request(path, { host: "router.example.com", authorization: "Bearer sk-valid" }))).toBe(mocks.nextResponse);
+    });
+  });
+
   it("allows remote codex rewrite with valid API key", async () => {
     mocks.validateApiKey.mockResolvedValue(true);
 

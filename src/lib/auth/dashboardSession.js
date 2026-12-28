@@ -42,20 +42,16 @@ export async function createDashboardAuthToken(claims = {}) {
 }
 
 export async function verifyDashboardAuthToken(token) {
-  if (!token) return false;
-  try {
-    await jwtVerify(token, SECRET);
-    return true;
-  } catch {
-    return false;
-  }
+  return Boolean(await getDashboardAuthSession(token));
 }
 
+// The password-change grant below is signed with the same secret, so a valid
+// signature alone does not make a session.
 export async function getDashboardAuthSession(token) {
   if (!token) return null;
   try {
     const { payload } = await jwtVerify(token, SECRET);
-    return payload;
+    return payload.authenticated === true ? payload : null;
   } catch {
     return null;
   }
@@ -78,6 +74,7 @@ export function clearDashboardAuthCookie(cookieStore) {
 
 // Deliberately a separate cookie name rather than a claim on `auth_token`: no
 // other code path reads this name, so the grant cannot widen any other gate.
+// Sent under the other name it is refused, see getDashboardAuthSession().
 export async function setPasswordChangeCookie(cookieStore, request) {
   const token = await new SignJWT({ scope: "password-change" })
     .setProtectedHeader({ alg: "HS256" })

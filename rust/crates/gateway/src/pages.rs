@@ -43,7 +43,7 @@ enum Form {
     Part(String),
 }
 
-const PATHS_OF_NODE: [&str; 9] = ["/api", "/v1", "/v1beta", "/codex", "/responses", "/systemone", "/_next", "/404", "/500"];
+const PATHS_OF_NODE: [&str; 4] = ["/api", "/_next", "/404", "/500"];
 /// Files the guard does not look at (the matcher of `src/proxy.js`).
 const UNGUARDED: [&str; 7] = ["/_next/static", "/favicon.", "/providers/", "/icons/", "/i18n/", "/manifest.webmanifest", "/sw.js"];
 /// With one of these, Next does something else.

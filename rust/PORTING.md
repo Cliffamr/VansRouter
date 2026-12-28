@@ -27,7 +27,7 @@ processes use the same SQLite database. Node only runs while something needs it.
 | OpenCode Go, OpenCode Zen with a key, Kimchi, Devin's program (`devin acp`) | `open-sse/executors` | done |
 | Codex (chat with a ChatGPT account) | `open-sse/executors/codex.js` | done, but Node serves it unless told otherwise, see below |
 | Database, API keys, usage | `src/lib/db` | done |
-| `/v1/chat/completions`, `/v1/messages`, `/v1/responses` (and `/compact`), `/codex/*`, `/v1/models` | `src/app/api/v1` | done |
+| `/v1/chat/completions`, `/v1/messages`, `/v1/responses` (and `/compact`), `/responses`, `/codex/*`, `/v1/models` | `src/app/api/v1` | done |
 | `/v1beta/models` (Google's format), `/v1/api/chat` (Ollama's), `/v1/messages/count_tokens`, `/v1/models/info`, `OPTIONS` | `src/app/api/v1`, `v1beta` | done |
 | `/v1/embeddings`, `/v1/systemone`, `/v1/images/generations`, `/v1/audio/speech`, `/v1/audio/transcriptions`, `/v1/search`, `/v1/web/fetch`, `/v1/videos/*` | `src/sse/handlers`, `open-sse/handlers` | done |
 | Server, proxy to Node, live usage, console log, circuit breakers | `src/app/api`, `custom-server.js` | done |
@@ -145,8 +145,7 @@ everything when there is no build beside `custom-server.js`.
 - everything while request logging to files or pxpipe is on;
 - requests from elsewhere to an address written in an unusual way (`//`, `..`),
   and those with an odd token that was made with our own secret and has not ended;
-- `/responses` and `/systemone` without `/v1`, which no access check covers, and
-  `HEAD`;
+- `HEAD`;
 - bodies that make the JS code stumble (`null`, a number for a list), because its
   error texts name variables of the minified build;
 - recordings and videos of more than 100 MB or of unknown size;

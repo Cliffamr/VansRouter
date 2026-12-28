@@ -116,6 +116,11 @@ export function signIn({ add, account, combo, key, get, post, FAR, CLI }) {
     ],
   }));
   fresh("grant-elsewhere", () => ({ settings: LOGIN, steps: [enter("123456", from(2)), node(post("/api/keys", { name: "x" }, { ...FAR, ...browser })), node(patch("/api/pricing", {}, { ...FAR, ...browser })), node(get("/api/settings", { ...FAR, ...browser }))] }));
+  // The same token under the name of a session is worth nothing.
+  fresh("grant-as-session", () => {
+    const own = { ...FAR, cookie: `auth_token=${session({ authenticated: undefined, scope: "password-change" })}` };
+    return { settings: LOGIN, steps: [...["/api/settings", "/api/keys", "/api/settings/database", "/dashboard", "/masuk", "/", "/api/auth/status", "/api/auth/check", "/api/headroom/proxy/health", "/api/shutdown"].map((p) => get(p, own)), post("/api/keys", { name: "x" }, own), post("/api/auth/oidc/test", {}, own), patch("/api/settings", { newPassword: NEW, currentPassword: "123456" }, own)] };
+  });
   fresh("change", () => ({
     settings: LOGIN,
     steps: [
